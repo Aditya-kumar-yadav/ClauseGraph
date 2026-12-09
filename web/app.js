@@ -941,12 +941,79 @@ async function loadBenchmark() {
   `;
 }
 
+function showDocHoverCard(docId) {
+  if (!fullGraph) return;
+  const card = document.getElementById("doc-hover-card");
+  const doc = fullGraph.nodes.find((n) => n.id === docId && n.type === "Document");
+  if (!doc) return;
+
+  const clauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === docId);
+  document.querySelectorAll(".doc-chip").forEach((c) => c.classList.toggle("active", c.dataset.docId === docId));
+
+  let rows = "";
+  clauses.forEach((c) => {
+    const actorEdge = fullGraph.edges.find((e) => e.source === c.id && e.type === "APPLIES_TO");
+    const actionEdge = fullGraph.edges.find((e) => e.source === c.id && e.type === "GOVERNS");
+    const conds = fullGraph.edges
+      .filter((e) => e.source === c.id && (e.type === "REQUIRES" || e.type === "TRIGGERED_BY"))
+      .map((e) => e.target)
+      .join(",");
+
+    rows += `<button class="dh-clause" type="button"
+      data-actor="${esc(actorEdge ? actorEdge.target : fullGraph.facets.actors[0])}"
+      data-action="${esc(actionEdge ? actionEdge.target : fullGraph.facets.actions[0])}"
+      data-conds="${esc(conds)}">
+      <div class="dh-clause-top">
+        <strong>${esc(c.id)} · ${esc(c.effect)}</strong>
+        <span class="mono-sm">${esc(c.line_ref)}</span>
+      </div>
+      <div class="dh-clause-quote">${esc(c.text)}</div>
+    </button>`;
+  });
+
+  card.innerHTML = `
+    <div class="dh-title">${esc(doc.label)}</div>
+    <div class="dh-meta">${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")} · ${clauses.length} clauses (click any to trace)</div>
+    <div class="dh-clauses">${rows}</div>
+  `;
+  card.classList.remove("hidden");
+
+  card.querySelectorAll(".dh-clause").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      currentState.actor = btn.dataset.actor;
+      currentState.action = btn.dataset.action;
+      currentState.conditions = new Set((btn.dataset.conds || "").split(",").filter(Boolean));
+      document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+      card.classList.add("hidden");
+      await evaluateCurrentState();
+    });
+  });
+}
+
 async function refreshGraphData() {
   const resp = await fetch("/api/graph");
   fullGraph = await resp.json();
   const docs = fullGraph.nodes.filter((n) => n.type === "Document");
   document.getElementById("store-badge-text").textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules · policies.rl`;
-  document.getElementById("doc-list").innerHTML = docs.map((d) => `<span class="doc-chip">${esc(d.file_name || d.id)}</span>`).join("");
+
+  const listEl = document.getElementById("doc-list");
+  listEl.innerHTML = docs
+    .map((d) => `<button class="doc-chip" type="button" data-doc-id="${esc(d.id)}">${esc(d.file_name || d.id)}</button>`)
+    .join("");
+
+  listEl.querySelectorAll(".doc-chip").forEach((chip) => {
+    chip.addEventListener("mouseenter", () => showDocHoverCard(chip.dataset.docId));
+    chip.addEventListener("click", (e) => {
+      e.stopPropagation();
+      showDocHoverCard(chip.dataset.docId);
+    });
+  });
+
+  const ddDocs = document.getElementById("dd-docs");
+  ddDocs.addEventListener("mouseleave", () => {
+    document.getElementById("doc-hover-card").classList.add("hidden");
+    document.querySelectorAll(".doc-chip").forEach((c) => c.classList.remove("active"));
+  });
 }
 
 function setupPanZoom() {

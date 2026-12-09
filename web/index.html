@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=8" />
+  <link rel="stylesheet" href="/static/styles.css?v=9" />
 </head>
 <body>
   <header class="topbar">
@@ -26,12 +26,13 @@
           <span id="store-badge-text">policies.rl</span>
           <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
-        <div class="dd-menu" style="width:270px">
+        <div class="dd-menu doc-dd-menu" style="width:270px">
           <div class="dd-head-row">
             <span class="dd-caption" style="padding:0">Loaded Policies</span>
             <button id="btn-reset-samples" class="mini-btn" type="button" style="padding:2px 7px;font-size:10px">Reset</button>
           </div>
           <div id="doc-list" class="doc-chips"></div>
+          <div id="doc-hover-card" class="doc-hover-card hidden"></div>
         </div>
       </div>
     </div>
@@ -326,6 +327,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=8"></script>
+  <script src="/static/app.js?v=9"></script>
 </body>
 </html>

@@ -222,8 +222,85 @@ body {
   color: var(--muted);
   background: #0a0a0c;
   border: 1px solid var(--node-border);
-  padding: 2px 6px;
+  padding: 4px 8px;
   border-radius: 5px;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, background 0.12s;
+}
+.doc-chip:hover, .doc-chip.active {
+  color: #ffffff;
+  border-color: #ffffff;
+  background: #1a1a20;
+}
+
+.doc-dd-menu { position: relative; overflow: visible !important; }
+.doc-hover-card {
+  position: absolute;
+  top: 0;
+  left: calc(100% + 10px);
+  width: 340px;
+  background: #0e0e11;
+  border: 1px solid var(--node-border-hi);
+  border-radius: 10px;
+  padding: 12px;
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.85);
+  z-index: 75;
+}
+.doc-hover-card::before {
+  content: "";
+  position: absolute;
+  top: 0; bottom: 0; left: -12px;
+  width: 14px;
+}
+.dh-title {
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 700;
+  color: #ffffff;
+}
+.dh-meta {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted);
+  margin: 3px 0 9px 0;
+}
+.dh-clauses {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 270px;
+  overflow-y: auto;
+}
+.dh-clause {
+  width: 100%;
+  text-align: left;
+  background: #141418;
+  border: 1px solid var(--node-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.12s, transform 0.1s;
+}
+.dh-clause:hover {
+  border-color: #ffffff;
+  transform: translateX(2px);
+}
+.dh-clause-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+}
+.dh-clause-quote {
+  margin-top: 3px;
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 textarea, input, select {
