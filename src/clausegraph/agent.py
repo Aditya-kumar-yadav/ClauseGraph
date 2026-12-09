@@ -220,6 +220,39 @@ def _build_resolution_steps(graph_res: dict[str, Any]) -> list[str]:
     return steps
 
 
+def _synthesize_grounded_answer(
+    question: str,
+    graph_res: dict[str, Any],
+    vector_hits: dict[str, Any] | None = None,
+) -> str:
+    """Produce a clear multi-sentence AI-style answer strictly grounded in Relate Cypher + vector hits."""
+    parts: list[str] = [graph_res.get("summary", "")]
+
+    overrides = graph_res.get("override_chain") or []
+    if overrides:
+        chain_txt = " → ".join(
+            [overrides[0]["from"]] + [ov["to"] for ov in overrides]
+        )
+        parts.append(f"Precedence path: {chain_txt}.")
+
+    missing = graph_res.get("missing_conditions") or []
+    if missing:
+        parts.append(f"To satisfy this rule, provide: {', '.join(missing)}.")
+
+    top_hits = (vector_hits or {}).get("top_hits") or []
+    q_low = question.lower()
+    is_broad = any(w in q_low for w in ("what", "how", "why", "summarize", "explain", "which", "require", "nist", "say"))
+    if top_hits and (is_broad or graph_res.get("verdict") == "NO_MATCH"):
+        h = top_hits[0]
+        excerpt = str(h.get("text") or "").strip()
+        if len(excerpt) > 170:
+            excerpt = excerpt[:167].rstrip() + "…"
+        if excerpt and excerpt not in parts[0]:
+            parts.append(f"Closest rule [{h.get('id')}] ({h.get('file_name')} {h.get('line_ref')}): \"{excerpt}\"")
+
+    return " ".join(p for p in parts if p).strip()
+
+
 def ask_policy_agent(
     question: str,
     provider: str | None = None,
@@ -252,7 +285,7 @@ def ask_policy_agent(
                 "action": matched_action,
                 "conditions": matched_conds,
             },
-            "answer": graph_res["summary"],
+            "answer": _synthesize_grounded_answer(question, graph_res, vector_hits),
             "resolution_steps": _build_resolution_steps(graph_res),
             "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
@@ -356,7 +389,7 @@ def ask_policy_agent(
                 "action": matched_action,
                 "conditions": matched_conds,
             },
-            "answer": graph_res["summary"],
+            "answer": _synthesize_grounded_answer(question, graph_res, vector_hits),
             "resolution_steps": _build_resolution_steps(graph_res),
             "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],

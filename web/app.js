@@ -929,12 +929,16 @@ let chatPanelOpen = false;
 
 function toggleChatPanel(forceState = null) {
   const panel = document.getElementById("ai-chat-panel");
-  chatPanelOpen = forceState !== null ? forceState : panel.classList.contains("hidden");
-  panel.classList.toggle("hidden", !chatPanelOpen);
+  chatPanelOpen = forceState !== null ? forceState : !panel.classList.contains("is-open");
+  panel.classList.toggle("is-open", chatPanelOpen);
   document.body.classList.toggle("chat-open", chatPanelOpen);
   document.getElementById("dock-chat").classList.toggle("active", chatPanelOpen);
-  if (chatPanelOpen && !document.getElementById("chat-messages").innerHTML.trim()) {
-    renderChatWelcomeGuide();
+  if (chatPanelOpen) {
+    if (!document.getElementById("chat-messages").innerHTML.trim()) {
+      renderChatWelcomeGuide();
+    }
+    const inlineIn = document.getElementById("chat-inline-input");
+    if (inlineIn) setTimeout(() => inlineIn.focus(), 220);
   }
 }
 
@@ -1015,11 +1019,53 @@ function renderChatWelcomeGuide() {
   });
 }
 
-function appendChatTurn(question, data) {
+async function runAskQuestion(overrideQuestion = null) {
+  const mainInput = document.getElementById("question-input");
+  const inlineInput = document.getElementById("chat-inline-input");
+  const question = (overrideQuestion ?? mainInput.value).trim();
+  if (!question) return;
+  mainInput.value = question;
+  if (inlineInput && overrideQuestion !== null) inlineInput.value = "";
+
+  toggleChatPanel(true);
+  const box = document.getElementById("chat-messages");
+  if (box.querySelector(".chat-guide-grid")) box.innerHTML = "";
+  const userDiv = document.createElement("div");
+  userDiv.className = "chat-msg user";
+  userDiv.innerHTML = `<div class="chat-user-bubble">${esc(question)}</div>`;
+  box.appendChild(userDiv);
+
+  const typingDiv = document.createElement("div");
+  typingDiv.className = "chat-typing";
+  typingDiv.textContent = "Querying Relate Graph & Vector Index…";
+  box.appendChild(typingDiv);
+  box.scrollTop = box.scrollHeight;
+
+  try {
+    const resp = await fetch("/api/agent-ask", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }),
+    });
+    const data = await resp.json();
+    typingDiv.remove();
+    if (!resp.ok) throw new Error(data.detail || "Question failed");
+
+    if (data.inferred_scenario) {
+      currentState.actor = data.inferred_scenario.actor;
+      currentState.action = data.inferred_scenario.action;
+      currentState.conditions = new Set(data.inferred_scenario.conditions || []);
+    }
+    if (data.graph_result) updateSidePanels(data.graph_result);
+    appendBotAnswerTurn(data);
+  } catch (err) {
+    typingDiv.textContent = `Error: ${err.message || "Could not evaluate question."}`;
+  }
+}
+
+function appendBotAnswerTurn(data) {
   const box = document.getElementById("chat-messages");
   if (!box) return;
-  if (box.querySelector(".chat-guide-grid")) box.innerHTML = "";
-
   const res = data.graph_result || {};
   const toneCls = res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict";
   const labelText =
@@ -1029,18 +1075,9 @@ function appendChatTurn(question, data) {
       ? "Blocked ✕"
       : "Cross-Doc Conflict ⚠";
 
-  const stepsHtml = (data.resolution_steps || [])
-    .map((s) => `<li>${esc(s)}</li>`)
-    .join("");
-  const citesHtml = (data.cited_clauses || [])
-    .slice(0, 4)
-    .map((cid) => `<span class="fv-chip is-rule">${esc(cid)}</span>`)
-    .join("");
-  const vecHtml = (data.vector_matches || [])
-    .slice(0, 2)
-    .map((v) => `<span class="fv-chip">${esc(v.id)} · ${Math.round((v.score || 0) * 100)}%</span>`)
-    .join("");
-
+  const stepsHtml = (data.resolution_steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
+  const citesHtml = (data.cited_clauses || []).slice(0, 4).map((cid) => `<span class="fv-chip is-rule">${esc(cid)}</span>`).join("");
+  const vecHtml = (data.vector_matches || []).slice(0, 2).map((v) => `<span class="fv-chip">${esc(v.id)} · ${Math.round((v.score || 0) * 100)}%</span>`).join("");
   const missingList = res.missing_conditions || [];
   const whatIfBtn =
     missingList.length > 0
@@ -1048,11 +1085,6 @@ function appendChatTurn(question, data) {
           + Enable ${esc(missingList[0])} &amp; re-check →
         </button>`
       : "";
-
-  const userDiv = document.createElement("div");
-  userDiv.className = "chat-msg user";
-  userDiv.innerHTML = `<div class="chat-user-bubble">${esc(question)}</div>`;
-  box.appendChild(userDiv);
 
   const botDiv = document.createElement("div");
   botDiv.className = "chat-msg";
@@ -1072,13 +1104,19 @@ function appendChatTurn(question, data) {
   const wi = botDiv.querySelector(".chat-whatif");
   if (wi) {
     wi.addEventListener("click", async () => {
+      const userFollow = document.createElement("div");
+      userFollow.className = "chat-msg user";
+      userFollow.innerHTML = `<div class="chat-user-bubble">What if ${esc(wi.dataset.cond)} is satisfied?</div>`;
+      box.appendChild(userFollow);
       currentState.conditions.add(wi.dataset.cond);
       await evaluateCurrentState();
       const updated = currentState.lastRes;
       if (updated) {
-        appendChatTurn(`What if ${wi.dataset.cond} is satisfied?`, {
+        appendBotAnswerTurn({
           answer: updated.summary,
-          resolution_steps: updated.verdict === "ALLOWED" ? [`Verified: ${wi.dataset.cond} satisfies active policy.`] : [`Still requires: ${(updated.missing_conditions || []).join(", ") || "manual review"}`],
+          resolution_steps: updated.verdict === "ALLOWED"
+            ? [`Verified: ${wi.dataset.cond} satisfies active policy.`]
+            : [`Still requires: ${(updated.missing_conditions || []).join(", ") || "manual review"}`],
           cited_clauses: (updated.winning_clauses || []).map((c) => c.id),
           vector_matches: [],
           graph_result: updated,
@@ -1087,28 +1125,6 @@ function appendChatTurn(question, data) {
     });
   }
   box.scrollTop = box.scrollHeight;
-}
-
-async function runAskQuestion() {
-  const question = document.getElementById("question-input").value.trim();
-  if (!question) return;
-
-  const resp = await fetch("/api/agent-ask", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question }),
-  });
-  const data = await resp.json();
-  if (!resp.ok) return alert(data.detail || "Question failed");
-
-  if (data.inferred_scenario) {
-    currentState.actor = data.inferred_scenario.actor;
-    currentState.action = data.inferred_scenario.action;
-    currentState.conditions = new Set(data.inferred_scenario.conditions || []);
-  }
-  if (data.graph_result) updateSidePanels(data.graph_result);
-  toggleChatPanel(true);
-  appendChatTurn(question, data);
 }
 
 const SAMPLE_PASTE_MD = `# Emergency Addendum
@@ -1622,9 +1638,11 @@ async function bootstrap() {
     openDrawer("judge");
   });
   document.getElementById("dock-chat").addEventListener("click", () => toggleChatPanel());
-  document.getElementById("dock-bench").addEventListener("click", () => openDrawer("judge"));
-  document.getElementById("dock-scan").addEventListener("click", runAnalyzeAll);
-  document.getElementById("dock-upload").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("chat-inline-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const val = document.getElementById("chat-inline-input").value;
+    runAskQuestion(val);
+  });
   document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
   document.getElementById("btn-chat-clear").addEventListener("click", renderChatWelcomeGuide);
   document.getElementById("btn-close-drawer").addEventListener("click", closeDrawer);
