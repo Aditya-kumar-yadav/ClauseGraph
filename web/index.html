@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=27" />
+  <link rel="stylesheet" href="/static/styles.css?v=28" />
 </head>
 <body>
   <header class="topbar">
@@ -133,7 +133,7 @@
             </svg>
           </button>
           <h3>Add Policy, PDF, or Contract</h3>
-          <p>Click + to upload a file, tap Chat on the right edge, or choose a scenario in the top bar.</p>
+          <p>Click + to upload a file, tap Solver on the right edge, or choose a scenario in the top bar.</p>
           <div class="empty-actions">
             <button id="btn-empty-upload" class="ask-btn" style="width:auto;margin:0;padding:8px 16px">Upload File</button>
             <button id="btn-empty-demo" class="mini-btn" style="padding:8px 16px">Run Sample Trace</button>
@@ -150,17 +150,17 @@
         <button id="btn-zoom-in" title="Zoom in">+</button>
       </div>
 
-      <!-- RIGHT-EDGE CHATTER NOTCH -->
+      <!-- RIGHT-EDGE SOLVER NOTCH -->
       <aside id="edge-dock" class="edge-dock" aria-label="AI Policy Solver">
-        <button id="dock-chat" class="dock-node" type="button" title="Open ClauseGraph AI Chatter">
+        <button id="dock-chat" class="dock-node" type="button" title="Open ClauseGraph Solver">
           <div class="dock-ring">
             <svg viewBox="0 0 40 40">
               <circle class="dr-track" cx="20" cy="20" r="16" />
               <circle id="dock-chat-arc" class="dr-arc" cx="20" cy="20" r="16" stroke="#3d9e6f" stroke-dasharray="100.5" stroke-dashoffset="0" />
             </svg>
-            <svg class="dr-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <svg class="dr-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
           </div>
-          <span id="dock-chat-pct" class="dock-pct">Chat</span>
+          <span id="dock-chat-pct" class="dock-pct">Solver</span>
         </button>
       </aside>
 
@@ -170,7 +170,7 @@
           <div class="chat-head-left">
             <span class="status-dot"></span>
             <div>
-              <strong>ClauseGraph AI</strong>
+              <strong>ClauseGraph Solver</strong>
               <small id="chat-scope-sub">Relate Cypher + Vector Hybrid</small>
             </div>
           </div>
@@ -377,6 +377,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=27"></script>
+  <script src="/static/app.js?v=28"></script>
 </body>
 </html>

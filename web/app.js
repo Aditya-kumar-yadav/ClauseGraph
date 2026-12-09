@@ -1685,6 +1685,7 @@ async function bootstrap() {
       setModalOpen(false);
       closePreviewModal();
       closeDrawer();
+      toggleChatPanel(false);
     }
   });
   document.getElementById("mode-file-btn").addEventListener("click", () => switchModalTab("file"));
