@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=35" />
+  <link rel="stylesheet" href="/static/styles.css?v=52" />
 </head>
 <body>
   <header class="topbar">
@@ -220,52 +220,86 @@
         <span><i class="w-line w-dots"></i>Denied / Conflict</span>
       </div>
 
-      <div id="world" class="world">
-        <svg id="wires-svg" class="wires-svg"></svg>
-        <div id="nodes-layer" class="nodes-layer"></div>
+      <div id="world-pan" class="world-pan">
+        <div id="world" class="world">
+          <div id="lanes-layer" class="lanes-layer"></div>
+          <svg id="wires-svg" class="wires-svg"></svg>
+          <div id="nodes-layer" class="nodes-layer"></div>
+        </div>
       </div>
 
       <div id="wire-tip" class="wire-tip hidden"></div>
     </section>
   </main>
 
-  <!-- CENTERED INSPECTOR MODAL: EVIDENCE / ALL CLASHES / JUDGE PROOF -->
+  <!-- CENTERED INSPECTOR WORKSPACE: EVIDENCE / ALL CLASHES / DOCS / JUDGE PROOF -->
   <div id="drawer" class="modal hidden" role="dialog" aria-modal="true">
     <div class="center-panel">
-      <button id="btn-close-drawer" class="up-close" type="button" title="Close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-
-      <div class="cp-head">
-        <div class="drawer-tabs">
-          <button class="d-tab active" data-dtab="inspect">Evidence</button>
-          <button class="d-tab" data-dtab="audit">All Clashes</button>
-          <button class="d-tab" data-dtab="docs">Docs &amp; Rules</button>
-          <button class="d-tab" data-dtab="judge">Judge Proof</button>
-        </div>
-        <span class="mono-sm">Click any rule, clash, or loop to trace it on the graph</span>
-      </div>
-
-      <div class="cp-body">
-        <div id="dtab-inspect" class="d-pane active">
-          <div id="sidebar-evidence" class="cp-grid">
-            <span class="mono-sm">Run a check or click any clause node to inspect line-level quotes.</span>
+      <aside class="cp-rail">
+        <div class="cp-rail-top">
+          <div class="cp-ws-badge">
+            <span class="cp-ws-mark">C</span>
+            <span>ClauseGraph</span>
           </div>
         </div>
-        <div id="dtab-audit" class="d-pane"></div>
-        <div id="dtab-docs" class="d-pane"></div>
-        <div id="dtab-judge" class="d-pane">
-          <div class="judge-grid">
-            <div id="benchmark-box" class="cp-card"></div>
-            <div class="cp-card">
-              <div class="cypher-bar" style="margin-top:0">
-                <strong>Executed Relate Cypher</strong>
-                <div style="display:flex;align-items:center;gap:8px">
-                  <span id="cypher-ms" class="mono-sm"></span>
-                  <button id="btn-copy-cypher" class="mini-btn" type="button">Copy</button>
+
+        <nav class="drawer-tabs" aria-label="Inspector sections">
+          <button class="d-tab active" data-dtab="inspect" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+            <span>Evidence</span>
+          </button>
+          <button class="d-tab" data-dtab="audit" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></svg>
+            <span>All Clashes</span>
+          </button>
+          <button class="d-tab" data-dtab="docs" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+            <span>Docs &amp; Rules</span>
+          </button>
+          <button class="d-tab" data-dtab="judge" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+            <span>Judge Proof</span>
+          </button>
+        </nav>
+
+        <div class="cp-rail-group">
+          <div class="cp-rail-label">Sources ›</div>
+          <div id="cp-rail-sources" class="cp-rail-list"></div>
+        </div>
+      </aside>
+
+      <div class="cp-main">
+        <div class="cp-head">
+          <div class="cp-head-title">
+            <h3 id="cp-stage-title">Evidence</h3>
+            <span id="cp-stage-sub" class="mono-sm">Line-level citations for the active path</span>
+          </div>
+          <button id="btn-close-drawer" class="up-close cp-close-inline" type="button" title="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
+
+        <div class="cp-body">
+          <div id="dtab-inspect" class="d-pane active">
+            <div id="sidebar-evidence" class="cp-list">
+              <span class="mono-sm">Run a check or click any clause node to inspect line-level quotes.</span>
+            </div>
+          </div>
+          <div id="dtab-audit" class="d-pane"></div>
+          <div id="dtab-docs" class="d-pane"></div>
+          <div id="dtab-judge" class="d-pane">
+            <div class="judge-grid">
+              <div id="benchmark-box" class="cp-card"></div>
+              <div class="cp-card">
+                <div class="cypher-bar" style="margin-top:0">
+                  <strong>Executed Relate Cypher</strong>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <span id="cypher-ms" class="mono-sm"></span>
+                    <button id="btn-copy-cypher" class="mini-btn" type="button">Copy</button>
+                  </div>
                 </div>
+                <pre id="cypher-box" class="cypher-pre"></pre>
               </div>
-              <pre id="cypher-box" class="cypher-pre"></pre>
             </div>
           </div>
         </div>
@@ -323,11 +357,7 @@
 
         <div id="modal-err" class="up-err hidden"></div>
 
-        <div class="up-footer">
-          <button id="btn-modal-reset" class="mini-btn" type="button">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-            Reset
-          </button>
+        <div id="up-footer" class="up-footer hidden">
           <button id="btn-modal-submit" class="up-submit" type="button">
             <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             Upload &amp; Compile
@@ -336,41 +366,40 @@
       </div>
 
       <div id="modal-loading-view" class="up-loading hidden">
-        <div class="orb-stage">
-          <div class="orb-ring orb-ring-outer"></div>
-          <div class="orb-ring orb-ring-mid"></div>
-
-          <div class="orb-callout c-tl">
-            <span class="orb-tag">Ingestion</span>
-            <strong id="orb-stage-parse">Clauses</strong>
-          </div>
-          <div class="orb-callout c-tr">
-            <span class="orb-tag">Embeddings</span>
-            <strong id="orb-stage-vec">384-dim</strong>
-          </div>
-          <div class="orb-callout c-bl">
-            <span class="orb-tag">Storage</span>
-            <strong>policies.rl</strong>
-          </div>
-
-          <div id="orb-core" class="orb-core">
-            <div class="orb-fluid"></div>
-            <svg id="progress-ring-svg" class="ring-svg" viewBox="0 0 220 220">
-              <circle class="ring-track" cx="110" cy="110" r="102" />
-              <circle id="ring-arc" class="ring-arc" cx="110" cy="110" r="102" />
-            </svg>
-            <div class="orb-readout">
-              <div id="ring-pct" class="ring-pct">0%</div>
-              <div id="orb-sub-tag" class="orb-sub-tag">COMPILING</div>
+        <div class="ingest-card">
+          <div class="ingest-top">
+            <div class="ingest-file-left">
+              <div id="load-ext-badge" class="ingest-ext">PDF</div>
+              <div class="ingest-meta">
+                <strong id="load-file-name">policy_pack.pdf</strong>
+                <span id="loading-label">Reading document clauses…</span>
+              </div>
             </div>
-            <div id="done-circle" class="done-circle hidden">
-              <svg viewBox="0 0 24 24" fill="none" stroke="#09090a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
+            <div class="ingest-pct-wrap">
+              <span id="ring-pct" class="ingest-pct">0%</span>
+              <span id="done-circle" class="ingest-done hidden" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              </span>
+            </div>
+          </div>
+
+          <div id="load-eq-bars" class="ingest-eq" aria-hidden="true"></div>
+
+          <div class="ingest-stages">
+            <div id="stage-box-parse" class="ingest-stage-pill">
+              <span class="st-k">1 · Ingestion</span>
+              <strong id="orb-stage-parse">Scanning…</strong>
+            </div>
+            <div id="stage-box-vec" class="ingest-stage-pill">
+              <span class="st-k">2 · Embeddings</span>
+              <strong id="orb-stage-vec">Pending</strong>
+            </div>
+            <div id="stage-box-store" class="ingest-stage-pill">
+              <span class="st-k">3 · Store</span>
+              <strong>policies.rl</strong>
             </div>
           </div>
         </div>
-        <div id="loading-label" class="loading-label">Parsing document clauses…</div>
       </div>
     </div>
   </div>
@@ -403,6 +432,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=35"></script>
+  <script src="/static/app.js?v=52"></script>
 </body>
 </html>

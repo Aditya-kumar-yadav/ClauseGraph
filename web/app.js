@@ -26,17 +26,17 @@ const TRAPS = {
 };
 
 const WIRE_COLORS = {
-  TRIGGER: "#71717a",
-  OVERRIDES: "#b8933e",
-  CONFLICTS_WITH: "#c94a4a",
-  REQUIRES: "#71717a",
-  TRIGGERED_BY: "#b8933e",
-  UNLESS: "#a1a1aa",
-  EXEMPTS: "#b8933e",
-  CAUSE: "#b8933e",
-  VERDICT_ALLOW: "#3d9e6f",
-  VERDICT_DENY: "#c94a4a",
-  VERDICT_CONFLICT: "#b8933e",
+  TRIGGER: "#cbd5e1",
+  OVERRIDES: "#f59e0b",
+  CONFLICTS_WITH: "#f87171",
+  REQUIRES: "#94a3b8",
+  TRIGGERED_BY: "#f59e0b",
+  UNLESS: "#cbd5e1",
+  EXEMPTS: "#f59e0b",
+  CAUSE: "#f59e0b",
+  VERDICT_ALLOW: "#4ade80",
+  VERDICT_DENY: "#f87171",
+  VERDICT_CONFLICT: "#f59e0b",
 };
 
 let fullGraph = null;
@@ -65,14 +65,38 @@ function esc(s) {
   return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }
 
-function applyTransform() {
-  document.getElementById("world").style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`;
+async function readJsonSafe(resp) {
+  const raw = await resp.text();
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { detail: (raw || resp.statusText || "Request failed").slice(0, 220) };
+  }
 }
+
+function applyTransform() {
+  const pan = document.getElementById("world-pan");
+  const world = document.getElementById("world");
+  if (pan) pan.style.transform = `translate3d(${cam.x}px, ${cam.y}px, 0)`;
+  if (world) world.style.zoom = String(cam.scale);
+}
+
+const DRAWER_META = {
+  inspect: { title: "Evidence", sub: "Matched clauses & precedence trace for the active check" },
+  audit: { title: "All Clashes", sub: "Cross-document conflicts, loops, and exemption loopholes" },
+  docs: { title: "Docs & Rules", sub: "Browse loaded policy documents and click any rule to trace" },
+  judge: { title: "Judge Proof", sub: "24-scenario benchmark accuracy and live Relate Cypher" },
+};
 
 function openDrawer(tabName) {
   if (tabName === "docs" && !document.getElementById("dtab-docs").innerHTML.trim()) {
     renderDocumentModalContent();
   }
+  const meta = DRAWER_META[tabName] || DRAWER_META.inspect;
+  const tEl = document.getElementById("cp-stage-title");
+  const sEl = document.getElementById("cp-stage-sub");
+  if (tEl) tEl.textContent = meta.title;
+  if (sEl) sEl.textContent = meta.sub;
   document.body.classList.add("modal-open");
   document.getElementById("drawer").classList.remove("hidden");
   document.querySelectorAll(".d-tab").forEach((t) => t.classList.toggle("active", t.dataset.dtab === tabName));
@@ -86,15 +110,26 @@ function closeDrawer() {
 
 function inspectClauseInDrawer(clause) {
   const box = document.getElementById("sidebar-evidence");
+  const eff = String(clause.effect || "REQUIRE").toUpperCase();
+  const dotCls = eff === "DENY" ? "red" : eff === "ALLOW" ? "green" : "muted";
+  const pillCls = eff === "DENY" ? "is-red" : eff === "ALLOW" ? "is-green" : "";
+  const titleText = clause.title && clause.title !== clause.id ? clause.title : clause.id;
   box.innerHTML = `
-    <div class="ev-card ${clause.effect === "DENY" ? "red" : "amber"}">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-        <strong>[${esc(clause.id)}] ${esc(clause.title)}</strong>
-        <span class="mono-sm">${esc(clause.file_name)}:${esc(clause.line_ref)}</span>
+    <div class="ev-card">
+      <div class="ev-row-top">
+        <span class="ev-row-title">
+          <span class="ev-idx">00</span>
+          <span class="ev-name">${esc(titleText)}</span>
+          <span class="ev-dot ${dotCls}"></span>
+        </span>
+        <span class="ev-file">${esc(clause.file_name)}:${esc(clause.line_ref)}</span>
       </div>
-      <div style="margin-top:6px;color:#cbd5e1">"${esc(clause.text)}"</div>
-      <div class="mono-sm" style="margin-top:8px">
-        Effect: ${esc(clause.effect)} · Priority: ${clause.priority} · Section: ${esc(clause.section)}
+      <div class="ev-body-text">${esc(clause.text)}</div>
+      <div class="ev-tags-row">
+        <span class="bento-pill is-hi">${esc(clause.id)}</span>
+        <span class="bento-pill ${pillCls}">${esc(eff)}</span>
+        <span class="bento-pill">Priority ${esc(String(clause.priority ?? "-"))}</span>
+        <span class="bento-pill">${esc(clause.section || "Clause")}</span>
       </div>
     </div>
   ` + box.innerHTML;
@@ -148,16 +183,21 @@ function buildScenarioFlowGraph(res, cmp) {
   nodes.push({
     id: "req-trigger",
     kind: "trigger",
+    floatTag: "Start",
     x: 40,
-    y: 165,
+    y: 230,
     headerIcon: NODE_ICONS.trigger,
     headerTitle: "Scenario Request",
-    badge: "INPUT",
-    badgeClass: "nb-doc",
     rows: [
       { key: "Actor", type: "select", field: "actor", options: facets.actors, value: currentState.actor, outPort: "trig-out-actor", portColor: "p-green" },
       { key: "Action", type: "select", field: "action", options: facets.actions, value: currentState.action, outPort: "trig-out-action", portColor: "p-blue" },
     ],
+    subLabel: "Scope",
+    subRows: [
+      { key: "Rules", value: `${rawClauses.length} matched`, valClass: "v-muted" },
+    ],
+    footerKey: "Mode",
+    footerVal: "Relate Cypher",
   });
 
   // Compute override depth so superseded clauses sit left and overriding clauses sit right
@@ -186,37 +226,28 @@ function buildScenarioFlowGraph(res, cmp) {
   });
 
   const sortedTiers = Array.from(byTier.keys()).sort((a, b) => a - b);
-  const startClauseX = 335;
-  const colStepX = 285;
+  const startClauseX = 385;
+  const colStepX = 335;
 
-  let tier0BottomY = 165;
+  let tier0BottomY = 230;
   sortedTiers.forEach((tier, colIdx) => {
     const list = byTier.get(tier);
-    const totalH = list.length * 145;
-    const baseY = Math.max(40, 210 - totalH / 2);
-    if (tier === 0) tier0BottomY = baseY + list.length * 168;
+    const totalH = list.length * 226;
+    const baseY = Math.max(76, 260 - totalH / 2);
+    if (tier === 0) tier0BottomY = baseY + list.length * 226;
 
     list.forEach((c, rowIdx) => {
       const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
       const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
       const isCausalClause = isBlocked && (winningIds.has(c.id) || overrideFromIds.has(c.id));
       const isPrimaryClause = winningIds.has(c.id) || ovSet.has(c.id) || rawClauses.length <= 4;
-
-      const cardRows = [
-        { key: "Rule", value: c.title.slice(0, 24) + (c.title.length > 24 ? "…" : ""), valClass: "", inPort: `in-${c.id}`, portColor: isCausalClause ? "p-amber" : "p-blue" },
+      const docTag = (c.file_name || "Policy").replace(/\.(md|txt|pdf|json)$/i, "");
+      const subRows = [
         { key: "Source", value: `${c.file_name.replace(".md", "")}:${c.line_ref}`, valClass: "v-muted" },
-        {
-          key: "Effect",
-          value: c.effect,
-          valClass: valCls,
-          outPort: `out-${c.id}`,
-          portColor: isCausalClause ? "p-amber" : (c.effect === "DENY" ? "p-red" : c.effect === "ALLOW" ? "p-green" : "p-amber"),
-        },
       ];
-
       if ((c.requires || []).length > 0) {
         const hasMissingReq = isBlocked && c.requires.some((req) => missingCondSet.has(req));
-        cardRows.push({
+        subRows.push({
           key: "Requires",
           value: c.requires.join(", "),
           valClass: hasMissingReq ? "v-amber" : "v-blue",
@@ -226,7 +257,7 @@ function buildScenarioFlowGraph(res, cmp) {
       }
       if ((c.unless_conds || []).length > 0) {
         const hasMissingUnl = isBlocked && c.unless_conds.some((unl) => missingCondSet.has(unl));
-        cardRows.push({
+        subRows.push({
           key: "Unless",
           value: c.unless_conds.join(", "),
           valClass: hasMissingUnl ? "v-amber" : "v-purple",
@@ -241,12 +272,26 @@ function buildScenarioFlowGraph(res, cmp) {
         cardTone: isCausalClause ? "tone-cause" : "",
         clause: c,
         x: startClauseX + colIdx * colStepX,
-        y: baseY + rowIdx * 168,
+        y: baseY + rowIdx * 226,
         headerIcon: NODE_ICONS.clause,
         headerTitle: c.id,
         badge: c.effect,
         badgeClass: bCls,
-        rows: cardRows,
+        rows: [
+          {
+            type: "stack",
+            key: "Clause summary",
+            value: c.title.slice(0, 30) + (c.title.length > 30 ? "…" : ""),
+            inPort: `in-${c.id}`,
+            outPort: `out-${c.id}`,
+            portColor: isCausalClause ? "p-amber" : (c.effect === "DENY" ? "p-red" : c.effect === "ALLOW" ? "p-green" : "p-amber"),
+          },
+        ],
+        subLabel: "Rule trace",
+        subRows,
+        footerKey: "Effect",
+        footerVal: c.effect,
+        footerClass: valCls,
       });
 
       // Connect trigger card to base-tier clauses
@@ -272,6 +317,7 @@ function buildScenarioFlowGraph(res, cmp) {
     nodes.push({
       id: "cluster-overflow",
       kind: "cluster",
+      floatTag: "Overflow",
       clusterCard: true,
       x: startClauseX,
       y: tier0BottomY,
@@ -356,7 +402,7 @@ function buildScenarioFlowGraph(res, cmp) {
     if (m) m[1].split(",").forEach((k) => condSet.add(k.trim()));
   });
   const relevantConds = Array.from(condSet);
-  const condX = startClauseX + Math.max(1, sortedTiers.length) * colStepX + 10;
+  const condX = startClauseX + Math.max(1, sortedTiers.length) * colStepX + 30;
   const condCols = Math.max(1, Math.ceil(relevantConds.length / 5));
 
   relevantConds.forEach((cond, idx) => {
@@ -372,8 +418,8 @@ function buildScenarioFlowGraph(res, cmp) {
       kind: "condition",
       compact: true,
       cardTone: isCausalCond ? "tone-cause" : "",
-      x: condX + condCol * 235,
-      y: 55 + condRow * 84,
+      x: condX + condCol * 310,
+      y: 110 + condRow * 106,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
       badge: isMissingCause ? "MISSING" : isTriggerCause ? "TRIGGER" : "",
@@ -438,26 +484,19 @@ function buildScenarioFlowGraph(res, cmp) {
   });
 
   // Final Outcome Verdict Card on far right (Column 4)
-  const verdictX = condX + (relevantConds.length > 0 ? condCols * 245 : 10);
+  const verdictX = condX + (relevantConds.length > 0 ? condCols * 310 : 40);
   const vCls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
   const vCol = res.verdict === "ALLOWED" ? "v-green" : res.verdict === "DENIED" ? "v-red" : "v-amber";
   const vTone = isDenied ? "tone-deny" : isConflict ? "tone-cause" : res.verdict === "ALLOWED" ? "tone-allow" : "";
   const vecTop = cmp && cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
 
   const verdictBadge = res.verdict === "AMBIGUOUS_CONFLICT" ? "CONFLICT" : res.verdict;
-  const verdictRows = [
-    { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: isDenied ? "p-red" : isConflict ? "p-amber" : "p-green" },
-    { key: "Latency", value: `${res.latency_ms} ms`, valClass: "v-muted" },
-  ];
+  const verdictSub = [];
   if (hiddenClauseCount > 0) {
-    verdictRows.push({
-      key: "Scope",
-      value: `+${hiddenClauseCount} more in Evidence`,
-      valClass: "v-amber",
-    });
+    verdictSub.push({ key: "Scope", value: `+${hiddenClauseCount} in Evidence`, valClass: "v-amber" });
   }
   if (cmp) {
-    verdictRows.push({
+    verdictSub.push({
       key: "Vector RAG",
       value: `${cmp.vector_baseline.naive_verdict}${vecTop ? ` (${vecTop.id})` : ""}`,
       valClass: cmp.agreement ? "v-green" : "v-red",
@@ -467,15 +506,22 @@ function buildScenarioFlowGraph(res, cmp) {
   nodes.push({
     id: "out-verdict",
     kind: "verdict",
+    floatTag: "Outcome",
     verdictCard: true,
     cardTone: vTone,
     x: verdictX,
-    y: 165,
+    y: 230,
     headerIcon: NODE_ICONS.verdict,
     headerTitle: "Relate Graph Output",
     badge: verdictBadge,
     badgeClass: vCls,
-    rows: verdictRows,
+    rows: [
+      { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: isDenied ? "p-red" : isConflict ? "p-amber" : "p-green" },
+    ],
+    subLabel: verdictSub.length > 0 ? "Comparison" : null,
+    subRows: verdictSub,
+    footerKey: "Duration",
+    footerVal: `${res.latency_ms} ms`,
   });
 
   // Connect displayed winning clause(s) -> verdict card
@@ -509,10 +555,46 @@ function wireClassFor(w) {
 }
 
 function updateWireHighlight() {
-  document.querySelectorAll("#wires-svg .wire-path").forEach((path, idx) => {
+  const focusId = hoveredNodeId || selectedNodeId;
+  document.querySelectorAll("#wires-svg .wire-path").forEach((path) => {
+    const idx = Number(path.dataset.widx);
     const w = graphWires[idx];
     if (w) path.setAttribute("class", wireClassFor(w));
   });
+  document.querySelectorAll("#wires-svg .wire-pill").forEach((pill) => {
+    const idx = Number(pill.dataset.widx);
+    const w = graphWires[idx];
+    if (!w) return;
+    if (focusId) {
+      const lit = w.fromNode === focusId || w.toNode === focusId;
+      pill.setAttribute("class", `wire-pill ${lit ? "is-lit" : "is-dim"}`);
+    } else {
+      pill.setAttribute("class", `wire-pill ${w.isPrimary === false ? "is-dim" : ""}`);
+    }
+  });
+}
+
+function renderStageLanes() {
+  const lanesLayer = document.getElementById("lanes-layer");
+  if (lanesLayer) lanesLayer.innerHTML = "";
+}
+
+function renderRowHtml(r) {
+  const inPort = r.inPort ? `<span class="port port-in ${r.portColor || ""}" data-port="${esc(r.inPort)}"></span>` : "";
+  const outPort = r.outPort ? `<span class="port port-out ${r.portColor || ""}" data-port="${esc(r.outPort)}"></span>` : "";
+  const keyStyleAttr = r.keyStyle ? ` style="${r.keyStyle}"` : "";
+
+  if (r.type === "stack") {
+    return `<div class="nc-row nc-row-stack">${inPort}<span class="nc-stack-k">${esc(r.key)}</span><span class="nc-stack-v">${esc(r.value)}</span>${outPort}</div>`;
+  }
+  if (r.type === "select") {
+    const opts = r.options.map((o) => `<option value="${esc(o)}" ${o === r.value ? "selected" : ""}>${esc(o)}</option>`).join("");
+    return `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><select class="nc-select" data-field="${esc(r.field)}">${opts}</select>${outPort}</div>`;
+  }
+  if (r.type === "toggle") {
+    return `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><span class="sw-pill ${r.isOn ? "on" : ""}" data-cond="${esc(r.condName)}"></span>${outPort}</div>`;
+  }
+  return `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><span class="nc-val ${r.valClass || ""}">${esc(r.value)}</span>${outPort}</div>`;
 }
 
 function renderNodesAndWires() {
@@ -521,6 +603,8 @@ function renderNodesAndWires() {
   hoveredNodeId = null;
   selectedNodeId = null;
 
+  renderStageLanes();
+
   graphNodes.forEach((n) => {
     const card = document.createElement("div");
     card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""} ${n.clusterCard ? "cluster-card" : ""} ${n.cardTone || ""}`;
@@ -528,29 +612,43 @@ function renderNodesAndWires() {
     card.style.left = `${n.x}px`;
     card.style.top = `${n.y}px`;
 
+    const floatTagHtml = n.floatTag ? `<span class="nc-float-tag">${esc(n.floatTag)}</span>` : "";
     const badgeHtml = n.badge ? `<span class="nc-badge ${n.badgeClass || ""}">${esc(n.badge)}</span>` : "";
-    let html = `<div class="nc-head">
+    const dotsHtml = n.clause
+      ? `<button class="nc-dots" type="button" title="Inspect rule evidence">•••</button>`
+      : `<span class="nc-dots-static" aria-hidden="true">•••</span>`;
+
+    let html = `${floatTagHtml}<div class="nc-head">
       <span class="nc-head-left">${n.headerIcon || ""}<span class="nc-title">${esc(n.headerTitle)}</span></span>
-      ${badgeHtml}
-    </div><div class="nc-rows">`;
+      <span class="nc-head-right">${badgeHtml}${dotsHtml}</span>
+    </div><div class="nc-tray">`;
 
-    n.rows.forEach((r) => {
-      const inPort = r.inPort ? `<span class="port port-in ${r.portColor || ""}" data-port="${esc(r.inPort)}"></span>` : "";
-      const outPort = r.outPort ? `<span class="port port-out ${r.portColor || ""}" data-port="${esc(r.outPort)}"></span>` : "";
+    html += `<div class="nc-sec">${n.rows.map(renderRowHtml).join("")}</div>`;
 
-      const keyStyleAttr = r.keyStyle ? ` style="${r.keyStyle}"` : "";
-      if (r.type === "select") {
-        const opts = r.options.map((o) => `<option value="${esc(o)}" ${o === r.value ? "selected" : ""}>${esc(o)}</option>`).join("");
-        html += `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><select class="nc-select" data-field="${esc(r.field)}">${opts}</select>${outPort}</div>`;
-      } else if (r.type === "toggle") {
-        html += `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><span class="sw-pill ${r.isOn ? "on" : ""}" data-cond="${esc(r.condName)}"></span>${outPort}</div>`;
-      } else {
-        html += `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><span class="nc-val ${r.valClass || ""}">${esc(r.value)}</span>${outPort}</div>`;
-      }
-    });
+    if (n.subRows && n.subRows.length > 0) {
+      html += `<div class="nc-sec nc-sec-mid">`;
+      if (n.subLabel) html += `<div class="nc-sec-lbl">${esc(n.subLabel)}</div>`;
+      html += `${n.subRows.map(renderRowHtml).join("")}</div>`;
+    }
+
+    if (n.footerKey) {
+      html += `<div class="nc-foot-row">
+        <span class="nc-foot-k"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>${esc(n.footerKey)}</span>
+        <span class="nc-val ${n.footerClass || "v-muted"}">${esc(n.footerVal)}</span>
+      </div>`;
+    }
 
     html += `</div>`;
     card.innerHTML = html;
+
+    const dotsBtn = card.querySelector(".nc-dots");
+    if (dotsBtn && n.clause) {
+      dotsBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+      dotsBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        inspectClauseInDrawer(n.clause);
+      });
+    }
 
     // Bind inline select changes inside Trigger node
     card.querySelectorAll(".nc-select").forEach((sel) => {
@@ -646,7 +744,7 @@ function drawWires() {
   svg.innerHTML = "";
   const tip = document.getElementById("wire-tip");
 
-  graphWires.forEach((w) => {
+  graphWires.forEach((w, idx) => {
     const p1 = getPortCenter(w.from);
     const p2 = getPortCenter(w.to);
     if (!p1 || !p2) return;
@@ -657,20 +755,23 @@ function drawWires() {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", d);
     path.setAttribute("stroke", w.color || "#60a5fa");
+    path.setAttribute("data-widx", String(idx));
     path.setAttribute("class", wireClassFor(w));
 
-    path.addEventListener("mouseenter", (e) => {
-      tip.innerHTML = `<strong>${esc(w.label)}</strong><br><span style="color:#9ca3b5">${esc(w.reason || "")}</span>`;
-      tip.style.left = `${e.clientX + 12}px`;
-      tip.style.top = `${e.clientY + 12}px`;
-      tip.classList.remove("hidden");
-    });
-    path.addEventListener("mousemove", (e) => {
-      tip.style.left = `${e.clientX + 12}px`;
-      tip.style.top = `${e.clientY + 12}px`;
-    });
-    path.addEventListener("mouseleave", () => tip.classList.add("hidden"));
-
+    const bindTip = (el) => {
+      el.addEventListener("mouseenter", (e) => {
+        tip.innerHTML = `<strong>${esc(w.label)}</strong><br><span style="color:#9ca3b5">${esc(w.reason || "")}</span>`;
+        tip.style.left = `${e.clientX + 12}px`;
+        tip.style.top = `${e.clientY + 12}px`;
+        tip.classList.remove("hidden");
+      });
+      el.addEventListener("mousemove", (e) => {
+        tip.style.left = `${e.clientX + 12}px`;
+        tip.style.top = `${e.clientY + 12}px`;
+      });
+      el.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+    };
+    bindTip(path);
     svg.appendChild(path);
   });
 }
@@ -679,37 +780,46 @@ function fitGraph(animate = false) {
   if (graphNodes.length === 0) return;
   const vp = document.getElementById("canvas-viewport").getBoundingClientRect();
   const chatOpen = document.body.classList.contains("chat-open") && window.innerWidth > 820;
-  const rightReserve = chatOpen ? 434 : 24;
-  const usableW = Math.max(320, vp.width - rightReserve - 40);
+  const rightReserve = chatOpen ? 438 : 28;
+  const usableW = Math.max(320, vp.width - rightReserve - 48);
   const verdictVisible = !document.getElementById("floating-verdict").classList.contains("hidden");
-  const topReserve = verdictVisible ? 156 : 74;
-  const usableH = Math.max(240, vp.height - topReserve - 28);
+  const topReserve = verdictVisible ? 78 : 54;
+  const usableH = Math.max(240, vp.height - topReserve - 36);
 
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   graphNodes.forEach((n) => {
+    const nw = n.verdictCard ? 280 : n.compact ? 228 : 250;
+    const nh = n.compact ? 105 : 222;
     minX = Math.min(minX, n.x);
-    minY = Math.min(minY, n.y);
-    maxX = Math.max(maxX, n.x + 250);
-    maxY = Math.max(maxY, n.y + 175);
+    minY = Math.min(minY, n.y - (n.floatTag ? 28 : 0));
+    maxX = Math.max(maxX, n.x + nw);
+    maxY = Math.max(maxY, n.y + nh);
   });
   const gw = maxX - minX;
   const gh = maxY - minY;
-  const scale = Math.min(1.0, Math.min(usableW / gw, usableH / gh));
-  cam.scale = Math.max(0.38, scale);
-  cam.x = 24 + (usableW - gw * cam.scale) / 2 - minX * cam.scale;
-  cam.y = topReserve + Math.max(0, (usableH - gh * cam.scale) / 2) - minY * cam.scale;
+  const scale = Math.max(0.38, Math.min(1.0, Math.min(usableW / gw, usableH / gh)));
+  const destX = 24 + (usableW - gw * scale) / 2 - minX * scale;
+  const destY = topReserve + Math.max(0, (usableH - gh * scale) / 2) - minY * scale;
 
-  const world = document.getElementById("world");
   if (animate) {
-    world.classList.add("is-fitting");
-    setTimeout(() => world.classList.remove("is-fitting"), 380);
+    targetCam.scale = scale;
+    targetCam.x = destX;
+    targetCam.y = destY;
+    kickSmoothZoom();
+  } else {
+    cam.scale = scale;
+    cam.x = destX;
+    cam.y = destY;
+    syncTargetCam();
+    applyTransform();
   }
-  applyTransform();
 }
 
 function clearCanvas() {
   graphNodes = [];
   graphWires = [];
+  const lanes = document.getElementById("lanes-layer");
+  if (lanes) lanes.innerHTML = "";
   document.getElementById("nodes-layer").innerHTML = "";
   document.getElementById("wires-svg").innerHTML = "";
   document.getElementById("floating-verdict").classList.add("hidden");
@@ -723,71 +833,93 @@ function clearCanvas() {
 function updateSidePanels(res, cmp = null) {
   document.getElementById("empty-canvas").classList.add("hidden");
   const fv = document.getElementById("floating-verdict");
-  fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict");
+  fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict", "is-open");
   fv.classList.add(res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict");
-  const rgCol = res.verdict === "ALLOWED" ? "#63c795" : res.verdict === "DENIED" ? "#e06c75" : "#d8b15a";
 
   const statusMeta =
     res.verdict === "ALLOWED"
-      ? {
-          title: "Permitted · All Checks Passed",
-          icon: `<svg class="fv-icon" viewBox="0 0 24 24" fill="none" stroke="#63c795" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
-        }
+      ? { shortLabel: "Permitted", title: "Action Permitted", note: "All required safeguards active" }
       : res.verdict === "DENIED"
-      ? {
-          title: "Blocked · Action Denied",
-          icon: `<svg class="fv-icon" viewBox="0 0 24 24" fill="none" stroke="#e06c75" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`,
-        }
-      : {
-          title: "Cross-Document Conflict",
-          icon: `<svg class="fv-icon" viewBox="0 0 24 24" fill="none" stroke="#d8b15a" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
-        };
+      ? { shortLabel: "Denied", title: "Action Denied", note: "Blocked by active DENY rule" }
+      : { shortLabel: "Conflict", title: "Rule Conflict", note: "No OVERRIDES precedence edge" };
 
-  let cmpLine = "";
+  const leadClause = (res.winning_clauses && res.winning_clauses[0]) || (res.active_clauses && res.active_clauses[0]);
+  const citeLabel = leadClause ? `${leadClause.file_name}:${leadClause.line_ref}` : "policies.rl";
+
+  const winChips = (res.winning_clauses || [])
+    .slice(0, 4)
+    .map((c) => `<span class="fv-chip is-hi">${esc(c.id)}</span>`)
+    .join("");
+  const missingList = res.missing_conditions || [];
+  const extraCount = Math.max(0, (res.active_clauses || []).length - 4);
+  const extraChip = extraCount > 0 ? `<span class="fv-chip">+${extraCount} more</span>` : "";
+  const guardHtml = missingList.length
+    ? missingList.slice(0, 3).map((m) => `<span class="fv-chip">Missing: ${esc(m)}</span>`).join("")
+    : `<span>${esc(statusMeta.note)}</span>`;
+
+  let cmpRow = "";
   if (cmp) {
     const top = cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
-    const vecCol = cmp.agreement ? "#63c795" : "#e06c75";
-    cmpLine = `<div class="fv-cmp">
-      <span>Vector RAG: <strong style="color:${vecCol}">${esc(cmp.vector_baseline.naive_verdict)}</strong> ${top ? `(${esc(top.id)})` : ""}</span>
-      <span>Relate Graph: <strong style="color:${rgCol}">${esc(res.verdict)}</strong> · ${res.override_chain.length} hops</span>
+    cmpRow = `<div class="fv-kv-row">
+      <div class="fv-kv-k">Compare</div>
+      <div class="fv-kv-v">
+        <span class="fv-chip">Vector: ${esc(cmp.vector_baseline.naive_verdict)}${top ? ` (${esc(top.id)})` : ""}</span>
+        <span class="fv-chip is-hi">Relate: ${esc(res.verdict)}</span>
+      </div>
     </div>`;
   }
 
-  const rawSummary = String(res.summary || "");
-  const shortSummary = rawSummary.length > 180 ? rawSummary.slice(0, 177) + "…" : rawSummary;
-  const winChips = (res.winning_clauses || [])
-    .slice(0, 4)
-    .map((c) => `<span class="fv-chip is-rule">${esc(c.id)}</span>`)
-    .join("");
-  const missingChips = (res.missing_conditions || [])
-    .slice(0, 3)
-    .map((m) => `<span class="fv-chip is-warn">Missing: ${esc(m)}</span>`)
-    .join("");
-  const extraCount = Math.max(0, (res.active_clauses || []).length - 4);
-  const extraChip = extraCount > 0 ? `<span class="fv-chip is-warn">+${extraCount} more clauses</span>` : "";
-  const okChip =
-    res.verdict === "ALLOWED" && !(res.missing_conditions || []).length
-      ? `<span class="fv-chip is-ok">Safeguards satisfied</span>`
-      : "";
-
   fv.innerHTML = `
-    <div class="fv-top">
-      <div class="fv-status">
-        ${statusMeta.icon}
-        <span class="fv-heading">${esc(statusMeta.title)}</span>
+    <button id="btn-fv-trigger" class="fv-trigger" type="button" aria-expanded="false">
+      <span class="fv-dot" aria-hidden="true"></span>
+      <span class="fv-label">${esc(statusMeta.shortLabel)}</span>
+      <span class="fv-ms-mini">${res.latency_ms} ms</span>
+      <svg class="fv-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+    <div class="fv-dropdown" role="region" aria-label="Verdict summary">
+      <div class="fv-drop-head">
+        <div class="fv-status">
+          <span class="fv-dot" aria-hidden="true"></span>
+          <span class="fv-heading">${esc(statusMeta.title)}</span>
+        </div>
+        <span class="fv-ms">${res.latency_ms} ms</span>
       </div>
-      <span class="fv-ms">${res.latency_ms} ms</span>
-      <button id="btn-verdict-quotes" class="fv-ev-btn" type="button">Evidence →</button>
+      <div class="fv-kv-list">
+        <div class="fv-kv-row">
+          <div class="fv-kv-k">Request</div>
+          <div class="fv-kv-v"><span>${esc(res.actor)}</span><span style="color:#71717a">→</span><span>${esc(res.action)}</span></div>
+        </div>
+        <div class="fv-kv-row">
+          <div class="fv-kv-k">Clauses</div>
+          <div class="fv-kv-v">${winChips || `<span class="fv-chip">None</span>`}${extraChip}</div>
+        </div>
+        <div class="fv-kv-row">
+          <div class="fv-kv-k">Status</div>
+          <div class="fv-kv-v">${guardHtml}</div>
+        </div>
+        ${cmpRow}
+      </div>
+      <div class="fv-drop-foot">
+        <span class="fv-cite">${esc(citeLabel)}</span>
+        <button id="btn-verdict-quotes" class="fv-ev-btn" type="button">Evidence &amp; Cypher →</button>
+      </div>
     </div>
-    <div class="fv-summary">${esc(shortSummary)}</div>
-    <div class="fv-tags">
-      <span class="fv-chip">${esc(res.actor)} → ${esc(res.action)}</span>
-      ${winChips}${missingChips}${okChip}${extraChip}
-    </div>
-    ${cmpLine}
   `;
+  const trigBtn = document.getElementById("btn-fv-trigger");
+  if (trigBtn) {
+    trigBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const open = fv.classList.toggle("is-open");
+      trigBtn.setAttribute("aria-expanded", String(open));
+    });
+  }
   const evBtn = document.getElementById("btn-verdict-quotes");
-  if (evBtn) evBtn.addEventListener("click", () => openDrawer("inspect"));
+  if (evBtn) {
+    evBtn.addEventListener("click", () => {
+      fv.classList.remove("is-open");
+      openDrawer("inspect");
+    });
+  }
 
   // Sync Edge Dock chat ring color with verdict while keeping clear "Chat" label
   const dockArc = document.getElementById("dock-chat-arc");
@@ -796,20 +928,54 @@ function updateSidePanels(res, cmp = null) {
     dockArc.setAttribute("stroke-dashoffset", res.verdict === "ALLOWED" ? "0" : "18");
   }
 
-  // Sidebar evidence cards
+  // Evidence & Precedence Cards (Matte Bento List)
   let evHtml = "";
+  let rowIdx = 1;
   (res.override_chain || []).forEach((ov) => {
-    evHtml += `<div class="ev-card amber">
-      <strong>${esc(ov.from)} → ${esc(ov.to)}</strong>
-      <div class="mono-sm">${esc(ov.from_ref)}</div>
-      <div class="ev-quote">${esc(ov.reason)}</div>
+    const idx = String(rowIdx++).padStart(2, "0");
+    const reason =
+      ov.reason && !/^Extracted from\s+/i.test(ov.reason.trim())
+        ? `<div class="ev-body-text">${esc(ov.reason)}</div>`
+        : "";
+    evHtml += `<div class="ev-card">
+      <div class="ev-row-top">
+        <span class="ev-row-title">
+          <span class="ev-idx">${idx}</span>
+          <span class="ev-name">${esc(ov.from)} → ${esc(ov.to)}</span>
+          <span class="ev-dot amber"></span>
+        </span>
+        <span class="ev-file" title="${esc(ov.from_ref)}">${esc(ov.from_ref)}</span>
+      </div>
+      ${reason}
+      <div class="ev-tags-row">
+        <span class="bento-pill is-amber">Overrides</span>
+        <span class="bento-pill is-hi">${esc(ov.from)}</span>
+        <span class="bento-pill">${esc(ov.to)}</span>
+      </div>
     </div>`;
   });
   (res.winning_clauses || []).forEach((c) => {
-    evHtml += `<div class="ev-card ${c.effect === "DENY" ? "red" : ""}">
-      <strong>[${esc(c.id)}] ${esc(c.title)}</strong>
-      <div class="mono-sm">${esc(c.file_name)}:${esc(c.line_ref)}</div>
-      <div class="ev-quote">"${esc(c.text)}"</div>
+    const idx = String(rowIdx++).padStart(2, "0");
+    const eff = String(c.effect || "REQUIRE").toUpperCase();
+    const dotCls = eff === "DENY" ? "red" : eff === "ALLOW" ? "green" : "muted";
+    const pillCls = eff === "DENY" ? "is-red" : eff === "ALLOW" ? "is-green" : "";
+    const cite = `${c.file_name}:${c.line_ref}`;
+    const heading = c.title && c.title !== c.id ? c.title : c.id;
+    evHtml += `<div class="ev-card">
+      <div class="ev-row-top">
+        <span class="ev-row-title">
+          <span class="ev-idx">${idx}</span>
+          <span class="ev-name">${esc(heading)}</span>
+          <span class="ev-dot ${dotCls}"></span>
+        </span>
+        <span class="ev-file" title="${esc(cite)}">${esc(cite)}</span>
+      </div>
+      <div class="ev-body-text">${esc(c.text)}</div>
+      <div class="ev-tags-row">
+        <span class="bento-pill is-hi">${esc(c.id)}</span>
+        <span class="bento-pill ${pillCls}">${esc(eff)}</span>
+        ${c.section ? `<span class="bento-pill">${esc(c.section)}</span>` : ""}
+      </div>
     </div>`;
   });
   document.getElementById("sidebar-evidence").innerHTML = evHtml || `<span class="mono-sm">No matching clauses.</span>`;
@@ -871,35 +1037,48 @@ async function runAnalyzeAll() {
   const data = await resp.json();
 
   let html = `<div class="audit-summary-row">
-    <span class="nc-badge nb-req">${data.counts.conflicts} Cross-Doc Conflicts</span>
-    <span class="nc-badge nb-deny">${data.counts.cycles} Override Cycle</span>
-    <span class="nc-badge nb-doc">${data.counts.loopholes} Exemption Loopholes</span>
-  </div><div class="cp-grid">`;
+    <span class="bento-pill is-amber">${data.counts.conflicts} Conflicts</span>
+    <span class="bento-pill is-red">${data.counts.cycles} Override Cycle</span>
+    <span class="bento-pill">${data.counts.loopholes} Loopholes</span>
+  </div><div class="cp-list">`;
 
+  let clashIdx = 1;
   data.cycles.forEach((cyc) => {
+    const idx = String(clashIdx++).padStart(2, "0");
     html += `<button class="clash-btn-card" data-trace-actor="FullTimeEmployee" data-trace-action="UseExternalLLM" data-trace-conds="AnonymizedDataOnly,ZeroRetentionGateway">
       <div class="clash-top">
-        <strong>Circular Override Loop</strong>
+        <span class="ev-row-title">
+          <span class="ev-idx">${idx}</span>
+          <strong>Circular Override Loop</strong>
+          <span class="ev-dot red"></span>
+        </span>
         <span class="dd-tag">Trace →</span>
       </div>
-      <div class="mono-sm">${esc(cyc.cycle_ids.join(" → "))}</div>
+      <div class="ev-tags-row" style="padding-left:22px">${cyc.cycle_ids.map((id) => `<span class="bento-pill is-hi">${esc(id)}</span>`).join(`<span class="mono-sm">→</span>`)}</div>
     </button>`;
   });
 
   data.conflicts.forEach((c) => {
+    const idx = String(clashIdx++).padStart(2, "0");
     const conds = [...(c.triggers_a || []), ...(c.triggers_b || [])].join(",");
+    const clsA = c.effect_a === "DENY" ? "is-red" : c.effect_a === "ALLOW" ? "is-green" : "";
+    const clsB = c.effect_b === "DENY" ? "is-red" : c.effect_b === "ALLOW" ? "is-green" : "";
     html += `<button class="clash-btn-card" data-trace-actor="${esc(c.actor)}" data-trace-action="${esc(c.action)}" data-trace-conds="${esc(conds)}">
       <div class="clash-top">
-        <strong>${esc(c.actor)} · ${esc(c.action)}</strong>
+        <span class="ev-row-title">
+          <span class="ev-idx">${idx}</span>
+          <strong>${esc(c.actor)} · ${esc(c.action)}</strong>
+          <span class="ev-dot amber"></span>
+        </span>
         <span class="dd-tag">Trace →</span>
       </div>
       <div class="clash-vs">
         <div class="clash-side">
-          <strong>${esc(c.clause_a)} · ${esc(c.effect_a)}</strong>
+          <strong><span>${esc(c.clause_a)}</span><span class="bento-pill ${clsA}">${esc(c.effect_a)}</span></strong>
           ${esc(c.quote_a)}
         </div>
         <div class="clash-side">
-          <strong>${esc(c.clause_b)} · ${esc(c.effect_b)}</strong>
+          <strong><span>${esc(c.clause_b)}</span><span class="bento-pill ${clsB}">${esc(c.effect_b)}</span></strong>
           ${esc(c.quote_b)}
         </div>
       </div>
@@ -907,12 +1086,17 @@ async function runAnalyzeAll() {
   });
 
   data.loopholes.forEach((l) => {
+    const idx = String(clashIdx++).padStart(2, "0");
     html += `<button class="clash-btn-card" data-trace-actor="${esc(l.actor)}" data-trace-action="${esc(l.action)}" data-trace-conds="EmergencyIncidentDeclared">
       <div class="clash-top">
-        <strong>Exemption Loophole · ${esc(l.exempt_clause)}</strong>
+        <span class="ev-row-title">
+          <span class="ev-idx">${idx}</span>
+          <strong>${esc(l.exempt_clause)} Exemption</strong>
+          <span class="ev-dot amber"></span>
+        </span>
         <span class="dd-tag">Trace →</span>
       </div>
-      <div class="mono-sm">${esc(l.actor)} exempted from ${esc(l.base_clause)} (${esc((l.impacted_controls || []).join(", "))})</div>
+      <div class="ev-body-text">${esc(l.actor)} exempted from ${esc(l.base_clause)} (${esc((l.impacted_controls || []).join(", "))})</div>
     </button>`;
   });
 
@@ -1273,17 +1457,56 @@ function closePreviewModal() {
   if (body) body.innerHTML = "";
 }
 
-function setModalOpen(isOpen, tab = "file") {
+let _modalAnimTimer = null;
+function setModalOpen(isOpen, tab = "file", { fromPlus = false } = {}) {
   const modal = document.getElementById("upload-modal");
+  const card = modal ? modal.querySelector(".up-card") : null;
   document.body.classList.toggle("modal-open", isOpen);
   modal.classList.toggle("hidden", !isOpen);
   modal.classList.remove("is-loading-screen");
+  if (_modalAnimTimer) {
+    clearTimeout(_modalAnimTimer);
+    _modalAnimTimer = null;
+  }
   if (isOpen) {
+    modal.classList.remove("is-entering", "is-morphing");
+    void modal.offsetWidth;
+    modal.classList.add(fromPlus ? "is-morphing" : "is-entering");
+    const clearAnimClasses = () => {
+      modal.classList.remove("is-entering", "is-morphing");
+      _modalAnimTimer = null;
+    };
+    if (card) {
+      card.addEventListener("animationend", clearAnimClasses, { once: true });
+    }
+    _modalAnimTimer = setTimeout(clearAnimClasses, 320);
     document.getElementById("modal-input-view").classList.remove("hidden");
     document.getElementById("modal-loading-view").classList.add("hidden");
     document.getElementById("modal-err").classList.add("hidden");
     switchModalTab(tab);
+  } else {
+    modal.classList.remove("is-entering", "is-morphing");
   }
+}
+
+let _plusAnimBusy = false;
+function launchPlusToUploadModal() {
+  if (_plusAnimBusy) return;
+  _plusAnimBusy = true;
+  const plusBtn = document.getElementById("btn-hero-plus");
+  const card = plusBtn ? plusBtn.closest(".empty-card") : null;
+  if (plusBtn) plusBtn.classList.add("is-expanding");
+  if (card) card.classList.add("is-launching");
+
+  setTimeout(() => {
+    setModalOpen(true, "file", { fromPlus: true });
+  }, 190);
+
+  setTimeout(() => {
+    if (plusBtn) plusBtn.classList.remove("is-expanding");
+    if (card) card.classList.remove("is-launching");
+    _plusAnimBusy = false;
+  }, 620);
 }
 
 function switchModalTab(tab) {
@@ -1293,46 +1516,78 @@ function switchModalTab(tab) {
   document.getElementById("pane-file").classList.toggle("hidden", tab !== "file");
   document.getElementById("pane-paste").classList.toggle("hidden", tab !== "paste");
   document.getElementById("btn-modal-submit").classList.toggle("hidden", tab === "file");
+  const upFooter = document.getElementById("up-footer");
+  if (upFooter) upFooter.classList.toggle("hidden", tab === "file");
   if (tab === "paste") {
     const area = document.getElementById("paste-text");
     if (!area.value.trim()) area.value = SAMPLE_PASTE_MD;
   }
 }
 
-function setProgressRing(pct, labelText) {
-  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
-  const arc = document.getElementById("ring-arc");
-  const pctEl = document.getElementById("ring-pct");
-  const subTag = document.getElementById("orb-sub-tag");
-  const doneEl = document.getElementById("done-circle");
-  const svgEl = document.getElementById("progress-ring-svg");
-  const readoutEl = document.querySelector(".orb-readout");
-  const parseEl = document.getElementById("orb-stage-parse");
-  const vecEl = document.getElementById("orb-stage-vec");
-
-  arc.style.strokeDashoffset = RING_CIRC * (1 - clamped / 100);
-  pctEl.textContent = `${clamped}%`;
-  document.getElementById("loading-label").textContent = labelText;
-  if (subTag) subTag.textContent = clamped < 40 ? "EXTRACTING" : clamped < 85 ? "INDEXING" : "FINALIZING";
-  if (parseEl) parseEl.textContent = clamped < 40 ? "Scanning…" : "Extracted ✓";
-  if (vecEl) vecEl.textContent = clamped < 50 ? "Pending" : clamped < 92 ? "Embedding…" : "384-dim ✓";
-
-  if (clamped >= 100) {
-    svgEl.classList.add("hidden");
-    if (readoutEl) readoutEl.classList.add("hidden");
-    doneEl.classList.remove("hidden");
-  } else {
-    svgEl.classList.remove("hidden");
-    if (readoutEl) readoutEl.classList.remove("hidden");
-    doneEl.classList.add("hidden");
+function ensureEqBars() {
+  const eq = document.getElementById("load-eq-bars");
+  if (!eq || eq.children.length > 0) return;
+  for (let i = 0; i < 28; i++) {
+    const bar = document.createElement("span");
+    bar.className = "eq-bar";
+    bar.style.setProperty("--i", String(i));
+    eq.appendChild(bar);
   }
 }
 
-async function runUploadWithProgress(doRequestFn) {
+function setProgressRing(pct, labelText) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  ensureEqBars();
+  const eq = document.getElementById("load-eq-bars");
+  const pctEl = document.getElementById("ring-pct");
+  const doneEl = document.getElementById("done-circle");
+  const parseEl = document.getElementById("orb-stage-parse");
+  const vecEl = document.getElementById("orb-stage-vec");
+  const boxParse = document.getElementById("stage-box-parse");
+  const boxVec = document.getElementById("stage-box-vec");
+  const boxStore = document.getElementById("stage-box-store");
+
+  if (eq) {
+    const bars = Array.from(eq.children);
+    const litCount = Math.round((clamped / 100) * bars.length);
+    bars.forEach((b, idx) => {
+      b.classList.toggle("is-lit", idx < litCount);
+      b.classList.toggle("is-head", clamped < 100 && idx === litCount - 1 && litCount > 0);
+    });
+  }
+  if (pctEl) pctEl.textContent = `${clamped}%`;
+  const lbl = document.getElementById("loading-label");
+  if (lbl) lbl.textContent = labelText;
+
+  if (parseEl) parseEl.textContent = clamped < 40 ? "Scanning…" : "Extracted ✓";
+  if (vecEl) vecEl.textContent = clamped < 50 ? "Pending" : clamped < 92 ? "Embedding…" : "384-dim ✓";
+  if (boxParse) {
+    boxParse.classList.toggle("is-active", clamped < 40);
+    boxParse.classList.toggle("is-done", clamped >= 40);
+  }
+  if (boxVec) {
+    boxVec.classList.toggle("is-active", clamped >= 40 && clamped < 92);
+    boxVec.classList.toggle("is-done", clamped >= 92);
+  }
+  if (boxStore) {
+    boxStore.classList.toggle("is-active", clamped >= 92 && clamped < 100);
+    boxStore.classList.toggle("is-done", clamped >= 100);
+  }
+
+  if (doneEl) doneEl.classList.toggle("hidden", clamped < 100);
+}
+
+async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") {
   const modal = document.getElementById("upload-modal");
   modal.classList.add("is-loading-screen");
   document.getElementById("modal-input-view").classList.add("hidden");
   document.getElementById("modal-loading-view").classList.remove("hidden");
+
+  const ext = (fileName.split(".").pop() || "DOC").toUpperCase().slice(0, 4);
+  const extEl = document.getElementById("load-ext-badge");
+  const nameEl = document.getElementById("load-file-name");
+  if (extEl) extEl.textContent = ext;
+  if (nameEl) nameEl.textContent = fileName;
   setProgressRing(8, "Reading document clauses…");
 
   let pct = 12;
@@ -1397,7 +1652,7 @@ async function handleModalSubmit() {
       form.append("file", file);
       form.append("include_samples", "true");
       const resp = await fetch("/api/upload-file", { method: "POST", body: form });
-      const data = await resp.json();
+      const data = await readJsonSafe(resp);
       if (!resp.ok) throw new Error(data.detail || "Upload failed");
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
       const savedName = data.file || file.name;
@@ -1411,7 +1666,7 @@ async function handleModalSubmit() {
         previewText: localText || data.preview_text,
       };
       return data;
-    });
+    }, file.name);
     pendingFile = null;
     document.getElementById("chosen-file-name").textContent = "No file chosen";
   } else {
@@ -1429,7 +1684,7 @@ async function handleModalSubmit() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ filename, content }),
       });
-      const data = await resp.json();
+      const data = await readJsonSafe(resp);
       if (!resp.ok) throw new Error(data.detail || "Compilation failed");
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
       const savedName = data.file || filename;
@@ -1443,7 +1698,7 @@ async function handleModalSubmit() {
         previewText: content,
       };
       return data;
-    });
+    }, filename);
   }
 }
 
@@ -1451,10 +1706,17 @@ async function loadBenchmark() {
   const resp = await fetch("/api/benchmark");
   const data = await resp.json();
   const rows = Object.entries(data.by_category)
-    .map(([cat, s]) => `<tr><td>${esc(cat)}</td><td style="color:#a1a1aa">${s.vec}/${s.total} (${s.vec_pct}%)</td><td><strong>${s.graph}/${s.total} (${s.graph_pct}%)</strong></td></tr>`)
+    .map(([cat, s]) => `<tr>
+      <td>${esc(cat)}</td>
+      <td style="color:#a1a1aa">${s.vec}/${s.total} (${s.vec_pct}%)<div class="bench-bar"><div class="bench-bar-fill is-vec" style="width:${s.vec_pct}%"></div></div></td>
+      <td><strong style="color:#4ade80">${s.graph}/${s.total} (${s.graph_pct}%)</strong><div class="bench-bar"><div class="bench-bar-fill" style="width:${s.graph_pct}%"></div></div></td>
+    </tr>`)
     .join("");
   document.getElementById("benchmark-box").innerHTML = `
-    <div><strong>24-Scenario Benchmark:</strong> Vector RAG <strong style="color:#a1a1aa">${data.vector_accuracy}%</strong> vs Relate Graph <strong style="color:#ffffff">${data.graph_accuracy}%</strong></div>
+    <div class="bench-kpi-row">
+      <div class="bench-kpi"><span>Vector RAG (24 Scenarios)</span><strong style="color:#a1a1aa">${data.vector_accuracy}%</strong></div>
+      <div class="bench-kpi is-win"><span>Relate Multi-Hop Cypher</span><strong>${data.graph_accuracy}%</strong></div>
+    </div>
     <table class="bench-table"><thead><tr><th>Category</th><th>Vector RAG</th><th>Relate Graph</th></tr></thead><tbody>${rows}</tbody></table>
   `;
 }
@@ -1466,21 +1728,44 @@ function buildDocClauseItem(c, compact = false) {
     .filter((e) => e.source === c.id && (e.type === "REQUIRES" || e.type === "TRIGGERED_BY"))
     .map((e) => e.target)
     .join(",");
-  const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
+  const eff = String(c.effect || "REQUIRE").toUpperCase();
+  const bCls = eff === "DENY" ? "nb-deny" : eff === "ALLOW" ? "nb-allow" : "nb-req";
+  const dotCls = eff === "DENY" ? "red" : eff === "ALLOW" ? "green" : "muted";
+  const pillCls = eff === "DENY" ? "is-red" : eff === "ALLOW" ? "is-green" : "";
 
-  return `<button class="${compact ? "dh-clause" : "doc-rule-card"}" type="button"
+  if (!compact) {
+    const heading = c.title && c.title !== c.id ? c.title : c.id;
+    return `<button class="doc-rule-card" type="button"
+      data-actor="${esc(actorEdge ? actorEdge.target : fullGraph.facets.actors[0])}"
+      data-action="${esc(actionEdge ? actionEdge.target : fullGraph.facets.actions[0])}"
+      data-conds="${esc(conds)}">
+      <div class="ev-row-top">
+        <span class="ev-row-title">
+          <span class="ev-name">${esc(heading)}</span>
+          <span class="ev-dot ${dotCls}"></span>
+        </span>
+        <span class="ev-file">${esc(c.line_ref)}</span>
+      </div>
+      <div class="ev-body-text" style="padding-left:0">${esc(c.text)}</div>
+      <div class="ev-tags-row" style="padding-left:0">
+        <span class="bento-pill is-hi">${esc(c.id)}</span>
+        <span class="bento-pill ${pillCls}">${esc(eff)}</span>
+      </div>
+    </button>`;
+  }
+
+  return `<button class="dh-clause" type="button"
     data-actor="${esc(actorEdge ? actorEdge.target : fullGraph.facets.actors[0])}"
     data-action="${esc(actionEdge ? actionEdge.target : fullGraph.facets.actions[0])}"
     data-conds="${esc(conds)}">
     <div class="dh-clause-top">
       <span style="display:inline-flex;align-items:center;gap:6px">
         <strong>${esc(c.id)}</strong>
-        <span class="nc-badge ${bCls}">${esc(c.effect)}</span>
+        <span class="nc-badge ${bCls}">${esc(eff)}</span>
       </span>
       <span class="mono-sm">${esc(c.line_ref)}</span>
     </div>
-    ${compact ? "" : `<div style="margin-top:5px;font-weight:600;font-size:12px">${esc(c.title || c.id)}</div>`}
-    <div class="${compact ? "dh-clause-quote" : "ev-quote"}" style="${compact ? "" : "margin-top:4px"}">${esc(c.text)}</div>
+    <div class="dh-clause-quote">${esc(c.text)}</div>
   </button>`;
 }
 
@@ -1507,20 +1792,19 @@ function renderDocumentModalContent(docId) {
 
   const clauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === doc.id);
   const box = document.getElementById("dtab-docs");
-  const pills = docs
-    .map((d) => `<button class="doc-chip ${d.id === doc.id ? "active" : ""}" type="button" data-modal-doc="${esc(d.id)}">${esc(d.file_name || d.id)}</button>`)
-    .join("");
+  document.querySelectorAll(".cp-rail-doc").forEach((el) => {
+    el.classList.toggle("active", el.dataset.railDoc === doc.id);
+  });
 
   box.innerHTML = `
-    <div class="doc-modal-bar">${pills}</div>
-    <div class="cp-card" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+    <div class="cp-card" style="margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
       <div>
-        <strong style="font-family:var(--display);font-size:14px">${esc(doc.label)}</strong>
-        <div class="mono-sm">${esc(doc.file_name)} · ${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")}</div>
+        <strong style="font-size:14px;font-weight:600;color:#ffffff">${esc(doc.label)}</strong>
+        <div class="mono-sm" style="margin-top:2px">${esc(doc.file_name)} · ${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")}</div>
       </div>
-      <span class="nc-badge nb-doc">${clauses.length} compiled rules</span>
+      <span class="bento-pill is-hi">${clauses.length} rules</span>
     </div>
-    <div class="cp-grid">${clauses.map((c) => buildDocClauseItem(c, false)).join("")}</div>
+    <div class="cp-list">${clauses.map((c) => buildDocClauseItem(c, false)).join("")}</div>
   `;
 
   box.querySelectorAll("[data-modal-doc]").forEach((b) => {
@@ -1592,6 +1876,25 @@ async function refreshGraphData() {
   const docsTabEl = document.getElementById("dtab-docs");
   if (docsTabEl) docsTabEl.innerHTML = "";
 
+  const railSources = document.getElementById("cp-rail-sources");
+  if (railSources) {
+    railSources.innerHTML = docs
+      .map((d) => {
+        const cnt = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === d.id).length;
+        return `<button class="cp-rail-doc" type="button" data-rail-doc="${esc(d.id)}" title="${esc(d.file_name || d.id)}">
+          <span class="cp-rail-doc-name">${esc(d.file_name || d.label || d.id)}</span>
+          <span class="cp-rail-doc-cnt">${cnt}</span>
+        </button>`;
+      })
+      .join("");
+    railSources.querySelectorAll("[data-rail-doc]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        railSources.querySelectorAll(".cp-rail-doc").forEach((x) => x.classList.toggle("active", x === btn));
+        openDocumentModal(btn.dataset.railDoc);
+      });
+    });
+  }
+
   const renderDocRows = (query = "") => {
     const q = query.trim().toLowerCase();
     const listEl = document.getElementById("doc-list");
@@ -1658,10 +1961,55 @@ async function refreshGraphData() {
   });
 }
 
+let targetCam = { x: 24, y: 24, scale: 0.92 };
+let _zoomRaf = null;
+function syncTargetCam() {
+  targetCam.x = cam.x;
+  targetCam.y = cam.y;
+  targetCam.scale = cam.scale;
+}
+
+function stepSmoothZoom() {
+  const ease = 0.16;
+  const dx = targetCam.x - cam.x;
+  const dy = targetCam.y - cam.y;
+  const ds = targetCam.scale - cam.scale;
+  if (Math.abs(dx) < 0.15 && Math.abs(dy) < 0.15 && Math.abs(ds) < 0.0008) {
+    cam.x = targetCam.x;
+    cam.y = targetCam.y;
+    cam.scale = targetCam.scale;
+    applyTransform();
+    _zoomRaf = null;
+    return;
+  }
+  cam.x += dx * ease;
+  cam.y += dy * ease;
+  cam.scale += ds * ease;
+  applyTransform();
+  _zoomRaf = requestAnimationFrame(stepSmoothZoom);
+}
+
+function kickSmoothZoom() {
+  if (!_zoomRaf) _zoomRaf = requestAnimationFrame(stepSmoothZoom);
+}
+
 function setupPanZoom() {
   const vp = document.getElementById("canvas-viewport");
+  const UI_ISOLATION = "#ai-chat-panel, #edge-dock, .empty-canvas, .node-card, .float-verdict, .float-controls, .float-legend, .modal, .nav-dd";
+
+  const chatPanel = document.getElementById("ai-chat-panel");
+  if (chatPanel) {
+    chatPanel.addEventListener("wheel", (e) => e.stopPropagation(), { passive: true });
+    chatPanel.addEventListener("mousedown", (e) => e.stopPropagation());
+  }
+
   vp.addEventListener("mousedown", (e) => {
-    if (e.target.closest(".node-card, .float-verdict, .float-controls, .float-legend")) return;
+    if (e.target.closest(UI_ISOLATION)) return;
+    if (_zoomRaf) {
+      cancelAnimationFrame(_zoomRaf);
+      _zoomRaf = null;
+      syncTargetCam();
+    }
     if (selectedNodeId) {
       selectedNodeId = null;
       document.querySelectorAll(".node-card").forEach((c) => c.classList.remove("selected"));
@@ -1673,6 +2021,7 @@ function setupPanZoom() {
     const onMove = (mv) => {
       cam.x = mv.clientX - sx;
       cam.y = mv.clientY - sy;
+      syncTargetCam();
       applyTransform();
     };
     const onUp = () => {
@@ -1685,25 +2034,38 @@ function setupPanZoom() {
   });
 
   vp.addEventListener("wheel", (e) => {
+    if (e.target.closest(UI_ISOLATION)) return;
     e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    const factor = e.deltaY < 0 ? 1.075 : 0.93;
     const rect = vp.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const nextScale = Math.min(1.6, Math.max(0.35, cam.scale * factor));
-    cam.x = mx - ((mx - cam.x) / cam.scale) * nextScale;
-    cam.y = my - ((my - cam.y) / cam.scale) * nextScale;
-    cam.scale = nextScale;
-    applyTransform();
+    const nextScale = Math.min(2.2, Math.max(0.35, targetCam.scale * factor));
+    targetCam.x = mx - ((mx - targetCam.x) / targetCam.scale) * nextScale;
+    targetCam.y = my - ((my - targetCam.y) / targetCam.scale) * nextScale;
+    targetCam.scale = nextScale;
+    kickSmoothZoom();
   }, { passive: false });
 
   document.getElementById("btn-zoom-in").addEventListener("click", () => {
-    cam.scale = Math.min(1.6, cam.scale * 1.15);
-    applyTransform();
+    const rect = vp.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const nextScale = Math.min(2.2, targetCam.scale * 1.18);
+    targetCam.x = cx - ((cx - targetCam.x) / targetCam.scale) * nextScale;
+    targetCam.y = cy - ((cy - targetCam.y) / targetCam.scale) * nextScale;
+    targetCam.scale = nextScale;
+    kickSmoothZoom();
   });
   document.getElementById("btn-zoom-out").addEventListener("click", () => {
-    cam.scale = Math.max(0.35, cam.scale * 0.85);
-    applyTransform();
+    const rect = vp.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const nextScale = Math.max(0.35, targetCam.scale * 0.84);
+    targetCam.x = cx - ((cx - targetCam.x) / targetCam.scale) * nextScale;
+    targetCam.y = cy - ((cy - targetCam.y) / targetCam.scale) * nextScale;
+    targetCam.scale = nextScale;
+    kickSmoothZoom();
   });
   document.getElementById("btn-fit").addEventListener("click", () => fitGraph(true));
 }
@@ -1791,7 +2153,7 @@ async function bootstrap() {
   });
 
   document.getElementById("btn-empty-upload").addEventListener("click", () => setModalOpen(true, "file"));
-  document.getElementById("btn-hero-plus").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("btn-hero-plus").addEventListener("click", launchPlusToUploadModal);
   document.getElementById("btn-close-modal").addEventListener("click", () => setModalOpen(false));
   document.getElementById("btn-view-uploaded").addEventListener("click", openPreviewModal);
   document.getElementById("btn-preview-uploaded").addEventListener("click", openPreviewModal);
@@ -1801,29 +2163,27 @@ async function bootstrap() {
     setModalOpen(true, "file");
   });
   document.getElementById("btn-close-preview").addEventListener("click", closePreviewModal);
+  document.addEventListener("click", (e) => {
+    const fv = document.getElementById("floating-verdict");
+    if (fv && !fv.contains(e.target)) {
+      fv.classList.remove("is-open");
+      const trig = document.getElementById("btn-fv-trigger");
+      if (trig) trig.setAttribute("aria-expanded", "false");
+    }
+  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       setModalOpen(false);
       closePreviewModal();
       closeDrawer();
       toggleChatPanel(false);
+      const fv = document.getElementById("floating-verdict");
+      if (fv) fv.classList.remove("is-open");
     }
   });
   document.getElementById("mode-file-btn").addEventListener("click", () => switchModalTab("file"));
   document.getElementById("mode-paste-btn").addEventListener("click", () => switchModalTab("paste"));
   document.getElementById("btn-modal-submit").addEventListener("click", handleModalSubmit);
-  document.getElementById("btn-modal-reset").addEventListener("click", async () => {
-    pendingFile = null;
-    document.getElementById("chosen-file-name").textContent = "No file chosen";
-    document.getElementById("paste-text").value = "";
-    await fetch("/api/reset-store", { method: "POST" });
-    if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
-    uploadedAsset = null;
-    renderUploadedPill();
-    await refreshGraphData();
-    setModalOpen(false);
-    clearCanvas();
-  });
 
   document.getElementById("btn-reset-samples").addEventListener("click", async () => {
     await fetch("/api/reset-store", { method: "POST" });
