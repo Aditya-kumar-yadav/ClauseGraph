@@ -1385,17 +1385,24 @@ body.chat-open .float-legend { opacity: 0; pointer-events: none; }
 }
 
 .prev-body {
-  max-height: 380px;
+  max-height: 68vh;
   overflow-y: auto;
   background: #080809;
   border: 1px solid var(--node-border);
   border-radius: 10px;
   padding: 12px;
 }
+.prev-pdf {
+  width: 100%;
+  height: min(64vh, 540px);
+  border: none;
+  border-radius: 7px;
+  background: #141418;
+}
 .prev-body img {
   display: block;
   max-width: 100%;
-  max-height: 340px;
+  max-height: 64vh;
   margin: 0 auto;
   border-radius: 6px;
 }

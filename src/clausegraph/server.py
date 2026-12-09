@@ -7,7 +7,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -210,6 +210,16 @@ async def api_upload_file(
         "clause_count": len(doc.clauses),
         "preview_text": preview_text,
     }
+
+
+@app.get("/api/uploaded-file/{filename}")
+def api_get_uploaded_file(filename: str) -> FileResponse:
+    safe_name = Path(filename).name
+    base_dir = CUSTOM_PACKS_DIR.resolve()
+    target = (base_dir / safe_name).resolve()
+    if target.parent != base_dir or not target.is_file():
+        raise HTTPException(status_code=404, detail="Uploaded file not found")
+    return FileResponse(target, content_disposition_type="inline")
 
 
 @app.post("/api/reset-store")

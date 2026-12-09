@@ -1164,9 +1164,17 @@ function openPreviewModal() {
   document.body.classList.add("modal-open");
   document.getElementById("prev-title").textContent = uploadedAsset.name;
   document.getElementById("prev-meta").textContent = uploadedAsset.meta;
+  const openTab = document.getElementById("btn-prev-open-tab");
+  const fileHref = uploadedAsset.objectUrl || uploadedAsset.serverUrl || "#";
+  if (openTab) {
+    openTab.href = fileHref;
+    openTab.classList.toggle("hidden", fileHref === "#");
+  }
   const body = document.getElementById("prev-body");
-  if (uploadedAsset.isImage && uploadedAsset.objectUrl) {
-    body.innerHTML = `<img src="${uploadedAsset.objectUrl}" alt="${esc(uploadedAsset.name)}" />`;
+  if (uploadedAsset.isImage && (uploadedAsset.objectUrl || uploadedAsset.serverUrl)) {
+    body.innerHTML = `<img src="${uploadedAsset.objectUrl || uploadedAsset.serverUrl}" alt="${esc(uploadedAsset.name)}" />`;
+  } else if (uploadedAsset.isPdf && (uploadedAsset.objectUrl || uploadedAsset.serverUrl)) {
+    body.innerHTML = `<iframe class="prev-pdf" src="${uploadedAsset.objectUrl || uploadedAsset.serverUrl}"></iframe>`;
   } else {
     body.innerHTML = `<pre class="prev-text">${esc(uploadedAsset.previewText || "No text preview available.")}</pre>`;
   }
@@ -1294,8 +1302,9 @@ async function handleModalSubmit() {
     }
     const file = pendingFile;
     const isImage = /\.(png|jpe?g|webp)$/i.test(file.name);
-    const localUrl = isImage ? URL.createObjectURL(file) : null;
-    const localText = !isImage && /\.(md|txt|json)$/i.test(file.name) ? await file.text() : "";
+    const isPdf = /\.pdf$/i.test(file.name);
+    const localUrl = URL.createObjectURL(file);
+    const localText = !isImage && !isPdf ? await file.text() : "";
     await runUploadWithProgress(async () => {
       const form = new FormData();
       form.append("file", file);
@@ -1304,12 +1313,15 @@ async function handleModalSubmit() {
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "Upload failed");
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+      const savedName = data.file || file.name;
       uploadedAsset = {
         name: file.name,
         meta: `${data.clause_count || 1} rule${(data.clause_count || 1) === 1 ? "" : "s"} compiled`,
         isImage,
+        isPdf,
         objectUrl: localUrl,
-        previewText: data.preview_text || localText,
+        serverUrl: `/api/uploaded-file/${encodeURIComponent(savedName)}`,
+        previewText: localText || data.preview_text,
       };
       return data;
     });
@@ -1333,12 +1345,15 @@ async function handleModalSubmit() {
       const data = await resp.json();
       if (!resp.ok) throw new Error(data.detail || "Compilation failed");
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+      const savedName = data.file || filename;
       uploadedAsset = {
         name: filename,
         meta: `${data.clause_count || 1} rule${(data.clause_count || 1) === 1 ? "" : "s"} compiled`,
         isImage: false,
-        objectUrl: null,
-        previewText: data.preview_text || content,
+        isPdf: false,
+        objectUrl: URL.createObjectURL(new Blob([content], { type: "text/plain" })),
+        serverUrl: `/api/uploaded-file/${encodeURIComponent(savedName)}`,
+        previewText: content,
       };
       return data;
     });

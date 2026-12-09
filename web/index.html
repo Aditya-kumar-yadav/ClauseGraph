@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=24" />
+  <link rel="stylesheet" href="/static/styles.css?v=25" />
 </head>
 <body>
   <header class="topbar">
@@ -362,7 +362,7 @@
 
   <!-- FILE PREVIEW MODAL -->
   <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="up-card" style="width:min(620px,100%)">
+    <div class="up-card" style="width:min(820px,94vw)">
       <button id="btn-close-preview" class="up-close" type="button" title="Close">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
       </button>
@@ -379,12 +379,15 @@
             <p id="prev-meta">Parsed into data/policies.rl</p>
           </div>
         </div>
-        <button id="btn-prev-change" class="up-submit" type="button">Change File</button>
+        <div style="display:flex;align-items:center;gap:8px">
+          <a id="btn-prev-open-tab" class="mini-btn" href="#" target="_blank" style="text-decoration:none;padding:7px 12px">Open ↗</a>
+          <button id="btn-prev-change" class="up-submit" type="button">Change File</button>
+        </div>
       </div>
       <div id="prev-body" class="prev-body"></div>
     </div>
   </div>
 
-  <script src="/static/app.js?v=24"></script>
+  <script src="/static/app.js?v=25"></script>
 </body>
 </html>
