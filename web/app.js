@@ -1150,7 +1150,12 @@ function renderUploadedPill() {
   if (uploadedAsset.isImage && uploadedAsset.objectUrl) {
     thumb.innerHTML = `<img src="${uploadedAsset.objectUrl}" alt="Uploaded preview" />`;
   } else {
-    thumb.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+    thumb.innerHTML = `<svg class="folder-svg" viewBox="0 0 36 30" fill="none">
+      <path d="M2 6C2 3.79086 3.79086 2 6 2H13.2C14.1 2 14.96 2.42 15.52 3.13L17.4 5.5H30C32.2091 5.5 34 7.29086 34 9.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V6Z" fill="#2b2b32" stroke="#454550" stroke-width="1.2"/>
+      <rect x="6" y="7" width="12" height="9" rx="1.8" transform="rotate(-5 6 7)" fill="#f4f4f5"/>
+      <rect x="17" y="6.5" width="12" height="9" rx="1.8" transform="rotate(4 17 6.5)" fill="#e4e4e7"/>
+      <path d="M2 11.5C2 10.1193 3.11929 9 4.5 9H31.5C32.8807 9 34 10.1193 34 11.5V24C34 26.2091 32.2091 28 30 28H6C3.79086 28 2 26.2091 2 24V11.5Z" fill="#3a3a42" stroke="#565662" stroke-width="1.2"/>
+    </svg>`;
   }
 }
 
@@ -1685,14 +1690,6 @@ async function bootstrap() {
     setModalOpen(true, "file");
   });
   document.getElementById("btn-close-preview").addEventListener("click", closePreviewModal);
-  document.getElementById("btn-remove-uploaded").addEventListener("click", async () => {
-    if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
-    uploadedAsset = null;
-    renderUploadedPill();
-    await fetch("/api/reset-store", { method: "POST" });
-    await refreshGraphData();
-    clearCanvas();
-  });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       setModalOpen(false);
