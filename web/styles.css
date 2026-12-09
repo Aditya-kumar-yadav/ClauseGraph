@@ -794,35 +794,6 @@ body.chat-open .edge-dock {
   gap: 4px;
 }
 
-.solver-key-bar {
-  display: grid;
-  grid-template-columns: 108px 1fr;
-  gap: 6px;
-  padding: 10px 14px;
-  background: #101217;
-  border-bottom: 1px solid #20232b;
-  flex-shrink: 0;
-}
-.solver-key-bar.hidden { display: none; }
-.solver-key-bar select,
-.solver-key-bar input {
-  background: #0a0b0e;
-  border: 1px solid #262933;
-  border-radius: 8px;
-  color: #f4f4f5;
-  font-family: var(--mono);
-  font-size: 11px;
-  padding: 6px 8px;
-  outline: none;
-}
-.solver-key-bar input[type="password"] {
-  grid-column: 1 / -1;
-}
-.solver-key-bar select:focus,
-.solver-key-bar input:focus {
-  border-color: #6b7280;
-}
-
 /* Monochrome glowing 3D orb avatar */
 .solver-orb {
   width: 28px;
@@ -1052,6 +1023,126 @@ body.chat-open .edge-dock {
   display: flex;
   flex-direction: column;
   gap: 3px;
+}
+
+/* STRUCTURED PROOF RULES EVIDENCE BLOCK INSIDE SOLVER */
+.proof-verified-pill {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: #86efac;
+  background: rgba(61, 158, 111, 0.1);
+  border: 1px solid rgba(61, 158, 111, 0.28);
+  padding: 2px 6px;
+  border-radius: 999px;
+}
+.proof-chain-strip {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: #e2b857;
+  background: rgba(184, 147, 62, 0.08);
+  border: 1px solid rgba(184, 147, 62, 0.25);
+  border-radius: 8px;
+  padding: 6px 9px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.proof-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 2px;
+}
+.proof-heading {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: #7d818e;
+}
+.proof-card {
+  background: #111318;
+  border: 1px solid #22252f;
+  border-left: 2.5px solid #525766;
+  border-radius: 9px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.proof-card.is-allow { border-left-color: #3d9e6f; }
+.proof-card.is-deny { border-left-color: #c94a4a; }
+.proof-card.is-require { border-left-color: #b8933e; }
+.proof-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.proof-id-grp {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.proof-id-grp strong {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: #ffffff;
+}
+.proof-eff {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #1b1e26;
+  color: #d4d4d8;
+}
+.proof-card.is-allow .proof-eff { color: #56c78c; background: rgba(61, 158, 111, 0.14); }
+.proof-card.is-deny .proof-eff { color: #ee7474; background: rgba(201, 74, 74, 0.14); }
+.proof-card.is-require .proof-eff { color: #e2b857; background: rgba(184, 147, 62, 0.14); }
+.proof-src {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #7c808d;
+}
+.proof-role {
+  font-size: 10.5px;
+  color: #9ca3af;
+}
+.proof-quote {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #d4d6de;
+  border-left: 1.5px solid #2b2f3a;
+  padding-left: 8px;
+}
+.proof-cypher-details {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #8b8f9c;
+}
+.proof-cypher-details summary {
+  cursor: pointer;
+  user-select: none;
+  color: #9ca3af;
+}
+.proof-cypher-details summary:hover { color: #ffffff; }
+.proof-cypher-details pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  background: #08090c;
+  border: 1px solid #20232c;
+  border-radius: 8px;
+  color: #d4d4d8;
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 140px;
+  overflow-y: auto;
 }
 .chat-guide-btn {
   width: 100%;

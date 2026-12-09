@@ -183,6 +183,48 @@ def _synthesize_grounded_answer(
     return " ".join(p for p in parts if p).strip()
 
 
+def _build_proof_rules(graph_res: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build structured clause proof cards (ID, source:line, role, verbatim quote) for UI & API."""
+    winning_ids = {c["id"] for c in graph_res.get("winning_clauses", [])}
+    overrides = graph_res.get("override_chain") or []
+    overridden_by_map: dict[str, list[str]] = {}
+    for ov in overrides:
+        overridden_by_map.setdefault(ov["to"], []).append(ov["from"])
+
+    ordered = list(graph_res.get("winning_clauses", [])) + list(graph_res.get("active_clauses", []))
+    seen: set[str] = set()
+    proofs: list[dict[str, Any]] = []
+    for c in ordered:
+        cid = c.get("id")
+        if not cid or cid in seen:
+            continue
+        seen.add(cid)
+        if cid in overridden_by_map:
+            role = f"Superseded by {', '.join(overridden_by_map[cid])}"
+        elif cid in winning_ids:
+            role = "Governing Rule"
+        elif c.get("missing_conds"):
+            role = f"Requires {', '.join(c['missing_conds'])}"
+        else:
+            role = "Evaluated Rule"
+        file_name = c.get("file_name") or ""
+        line_ref = c.get("line_ref") or ""
+        proofs.append(
+            {
+                "id": cid,
+                "title": c.get("title") or cid,
+                "effect": c.get("effect") or "REQUIRE",
+                "source": f"{file_name}:{line_ref}" if line_ref else file_name,
+                "section": c.get("section") or "",
+                "quote": c.get("text") or "",
+                "role": role,
+            }
+        )
+        if len(proofs) >= 4:
+            break
+    return proofs
+
+
 def _no_match_payload(
     question: str,
     provider: str,
@@ -193,14 +235,15 @@ def _no_match_payload(
     docs = [str(n.get("file_name") or n.get("id")) for n in overview.get("nodes", []) if n.get("type") == "Document"]
     if error is not None:
         msg = (
-            f"Configured LLM ({provider}"
-            f"{f' / {model}' if model else ''}) is unreachable ({type(error).__name__}), "
-            f"and no policy actor/action matched \"{question.strip()}\"."
+            f"The configured LLM service ({provider}"
+            f"{f' / {model}' if model else ''}) did not respond ({type(error).__name__}), "
+            f"and \"{question.strip()}\" did not reference a loaded rule. "
+            "Ask a specific policy or uploaded-document question to run Relate Cypher proof verification directly."
         )
     else:
         msg = (
             f"No policy rule matched \"{question.strip()}\" across {', '.join(docs[:4]) or 'the loaded store'}. "
-            "Add an API key (Covexcode, OpenAI, Gemini, or Anthropic) for open-ended chat, or ask about a loaded policy rule."
+            "Ask a compliance, permission, or document question (for example, Contractor PII export, Vendor DB access, or uploaded PDF rules)."
         )
     return {
         "mode": "llm_unavailable" if error else "no_policy_match",
@@ -210,6 +253,7 @@ def _no_match_payload(
         "inferred_scenario": None,
         "answer": msg,
         "resolution_steps": [],
+        "proof_rules": [],
         "vector_matches": [],
         "cited_clauses": [],
         "quotes": [],
@@ -260,6 +304,7 @@ def ask_policy_agent(
             },
             "answer": _synthesize_grounded_answer(question, graph_res, vector_hits),
             "resolution_steps": _build_resolution_steps(graph_res),
+            "proof_rules": _build_proof_rules(graph_res),
             "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
             "quotes": [c["text"] for c in graph_res["winning_clauses"]],
@@ -371,6 +416,7 @@ def ask_policy_agent(
             "inferred_scenario": {"actor": actor, "action": action, "conditions": conditions},
             "answer": synth.get("answer", graph_res["summary"]),
             "resolution_steps": _build_resolution_steps(graph_res),
+            "proof_rules": _build_proof_rules(graph_res),
             "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": cited,
             "quotes": quotes,
@@ -397,6 +443,7 @@ def ask_policy_agent(
             },
             "answer": _synthesize_grounded_answer(question, graph_res, vector_hits),
             "resolution_steps": _build_resolution_steps(graph_res),
+            "proof_rules": _build_proof_rules(graph_res),
             "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
             "quotes": [c["text"] for c in graph_res["winning_clauses"]],

@@ -1030,13 +1030,10 @@ async function runAskQuestion(overrideQuestion = null) {
   box.scrollTop = box.scrollHeight;
 
   try {
-    const provider = (document.getElementById("llm-provider-sel")?.value || "").trim() || null;
-    const model = (document.getElementById("llm-model-in")?.value || "").trim() || null;
-    const api_key = (document.getElementById("llm-key-in")?.value || "").trim() || null;
     const resp = await fetch("/api/agent-ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question, provider, model, api_key }),
+      body: JSON.stringify({ question }),
     });
     const data = await resp.json();
     typingDiv.remove();
@@ -1075,8 +1072,47 @@ function appendBotAnswerTurn(data) {
     : "Cross-Doc Conflict ⚠";
 
   const stepsHtml = (data.resolution_steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
-  const citesHtml = (data.cited_clauses || []).slice(0, 4).map((cid) => `<span class="fv-chip is-rule">${esc(cid)}</span>`).join("");
-  const vecHtml = (data.vector_matches || []).slice(0, 2).map((v) => `<span class="fv-chip">${esc(v.id)} · ${Math.round((v.score || 0) * 100)}%</span>`).join("");
+  const proofList =
+    (data.proof_rules && data.proof_rules.length > 0
+      ? data.proof_rules
+      : (res && res.winning_clauses) || []).slice(0, 4);
+  const overrideChain = (res && res.override_chain) || [];
+  const chainStripHtml =
+    overrideChain.length > 0
+      ? `<div class="proof-chain-strip">Precedence: ${esc(overrideChain[0].from)} ${overrideChain
+          .map((o) => `──▶ ${esc(o.to)}`)
+          .join(" ")}</div>`
+      : "";
+  const proofCardsHtml =
+    proofList.length > 0
+      ? `<div class="proof-section">
+          <div class="proof-heading">Proof Rules (${proofList.length})</div>
+          ${proofList
+            .map((p) => {
+              const eff = String(p.effect || "REQUIRE").toUpperCase();
+              const effCls = eff === "ALLOW" ? "is-allow" : eff === "DENY" ? "is-deny" : "is-require";
+              const src = p.source || `${p.file_name || ""}${p.line_ref ? ":" + p.line_ref : ""}`;
+              const quote = p.quote || p.text || "";
+              const role = p.role || "Governing Rule";
+              return `<div class="proof-card ${effCls}">
+                <div class="proof-card-top">
+                  <div class="proof-id-grp">
+                    <strong>${esc(p.id)}</strong>
+                    <span class="proof-eff">${esc(eff)}</span>
+                    <span class="proof-role">${esc(role)}</span>
+                  </div>
+                  ${src ? `<span class="proof-src">${esc(src)}</span>` : ""}
+                </div>
+                ${quote ? `<blockquote class="proof-quote">“${esc(quote)}”</blockquote>` : ""}
+              </div>`;
+            })
+            .join("")}
+        </div>`
+      : "";
+  const cypherHtml =
+    hasVerdict && res && res.cypher
+      ? `<details class="proof-cypher-details"><summary>View Relate Cypher Proof</summary><pre>${esc(res.cypher)}</pre></details>`
+      : "";
   const suggestionsHtml = (data.suggestions || [])
     .map((s) => `<button class="qp-chip chat-suggest-btn" type="button" data-q="${esc(s)}">${esc(s)}</button>`)
     .join("");
@@ -1098,13 +1134,17 @@ function appendBotAnswerTurn(data) {
           hasVerdict
             ? `<div class="chat-bot-meta">
           <span class="chat-verdict-dot ${toneCls}">${esc(labelText)}</span>
+          ${data.citations_verified && data.quotes_verified ? `<span class="proof-verified-pill">✓ Verified</span>` : ""}
+          ${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}
           <span class="fv-ms">${res.latency_ms ?? 0} ms</span>
         </div>`
             : ""
         }
         <div class="chat-bot-ans">${esc(data.answer || (res && res.summary) || "")}</div>
+        ${chainStripHtml}
+        ${proofCardsHtml}
         ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
-        ${citesHtml || vecHtml || (data.mode === "byo_key_agent" && data.model) ? `<div class="fv-tags">${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}${citesHtml}${vecHtml}</div>` : ""}
+        ${cypherHtml}
         ${suggestionsHtml ? `<div class="fv-tags" style="margin-top:4px">${suggestionsHtml}</div>` : ""}
         ${whatIfBtn}
       </div>
@@ -1674,11 +1714,6 @@ async function bootstrap() {
     e.preventDefault();
     const val = document.getElementById("chat-inline-input").value;
     runAskQuestion(val);
-  });
-  document.getElementById("btn-chat-key").addEventListener("click", () => {
-    const bar = document.getElementById("solver-key-bar");
-    const closed = bar.classList.toggle("hidden");
-    document.getElementById("btn-chat-key").classList.toggle("active", !closed);
   });
   document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
   document.getElementById("btn-chat-clear").addEventListener("click", () => {

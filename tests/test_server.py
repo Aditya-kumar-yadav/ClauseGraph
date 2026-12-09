@@ -63,6 +63,9 @@ def test_api_agent_zero_key_fallback(monkeypatch) -> None:
     assert body["inferred_scenario"]["conditions"] == []
     assert body["citations_verified"] is True
     assert body["quotes_verified"] is True
+    assert len(body["proof_rules"]) >= 1
+    assert "source" in body["proof_rules"][0]
+    assert "quote" in body["proof_rules"][0]
 
 
 def test_api_agent_unmatched_without_key_does_not_fake_conflict(monkeypatch) -> None:
