@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ClauseGraph</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="9" opacity="0.35" />
+        <circle cx="12" cy="12" r="4.5" />
+        <circle cx="12" cy="3" r="1.4" fill="currentColor" stroke="none" />
+      </svg>
+      <span class="brand-name">ClauseGraph</span>
+
+      <!-- LOADED DOCUMENTS DROPDOWN -->
+      <div class="nav-dd" id="dd-docs">
+        <button class="mono-pill dd-trigger" id="store-badge" type="button">
+          <span class="status-ring"></span>
+          <span id="store-badge-text">policies.rl</span>
+          <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="dd-menu" style="width:270px">
+          <div class="dd-head-row">
+            <span class="dd-caption" style="padding:0">Loaded Policies</span>
+            <button id="btn-reset-samples" class="mini-btn" type="button" style="padding:2px 7px;font-size:10px">Reset</button>
+          </div>
+          <div id="doc-list" class="doc-chips"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="topbar-actions">
+      <!-- SCENARIOS HOVER DROPDOWN -->
+      <div class="nav-dd" id="dd-scenarios">
+        <button class="top-btn dd-trigger" type="button">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          <span id="dd-scenario-label">Scenarios</span>
+          <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="dd-menu dd-menu-right">
+          <div class="dd-caption">Vector RAG vs. Relate Graph</div>
+          <button class="dd-item preset-pill" data-trap="trap1">
+            <span class="dd-row"><strong>EU PII Override</strong><span class="dd-tag t-amber">3-hop</span></span>
+            <small>Privacy Addendum overrides InfoSec §2.4</small>
+          </button>
+          <button class="dd-item preset-pill" data-trap="trap2">
+            <span class="dd-row"><strong>Vendor DB Conflict</strong><span class="dd-tag t-red">Conflict</span></span>
+            <small>Unresolved clash between InfoSec &amp; SLA</small>
+          </button>
+          <button class="dd-item preset-pill" data-trap="trap3">
+            <span class="dd-row"><strong>AI Gateway Loop</strong><span class="dd-tag t-red">Cycle</span></span>
+            <small>Circular override deadlock across 3 docs</small>
+          </button>
+          <button class="dd-item preset-pill" data-trap="trap4">
+            <span class="dd-row"><strong>Non-EU Fallback</strong><span class="dd-tag t-green">Fallback</span></span>
+            <small>EU addendum inactive → baseline permits</small>
+          </button>
+        </div>
+      </div>
+
+      <!-- JUDGE TOOLS HOVER DROPDOWN -->
+      <div class="nav-dd" id="dd-tools">
+        <button class="top-btn dd-trigger" type="button">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>Tools</span>
+          <span class="pct">100%</span>
+          <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="dd-menu dd-menu-right">
+          <div class="dd-caption">Judge Proof &amp; Exports</div>
+          <button id="btn-open-judge" class="dd-item" type="button">
+            <span class="dd-row"><strong>24-Case Benchmark &amp; Cypher</strong><span class="dd-tag t-green">100%</span></span>
+            <small>45.8% Vector RAG vs. 100.0% Relate Graph</small>
+          </button>
+          <a href="/api/viz-html" target="_blank" class="dd-item">
+            <span class="dd-row"><strong>Full Lineage Graph ↗</strong><span class="dd-tag">LR</span></span>
+            <small>Dark Left-to-Right Relate explorer (68n / 176e)</small>
+          </a>
+        </div>
+      </div>
+
+      <button id="btn-analyze" class="top-btn top-btn-white" type="button">
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+        Scan Clashes
+      </button>
+    </div>
+  </header>
+
+  <!-- FULL-WIDTH CANVAS (NO SIDEBAR) -->
+  <main class="shell-full">
+    <section id="canvas-viewport" class="viewport">
+      <div id="empty-canvas" class="empty-canvas">
+        <div class="empty-card">
+          <button id="btn-hero-plus" class="hero-plus-btn" type="button" title="Add PDF, policy file, or image">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="12" y1="5" x2="12" y2="19"/>
+              <line x1="5" y1="12" x2="19" y2="12"/>
+            </svg>
+          </button>
+          <h3>Add Policy, PDF, or Contract</h3>
+          <p>Click + to upload a file, ask a rule question below, or choose a scenario in the top bar.</p>
+          <div class="empty-actions">
+            <button id="btn-empty-upload" class="ask-btn" style="width:auto;margin:0;padding:8px 16px">Upload File</button>
+            <button id="btn-empty-demo" class="mini-btn" style="padding:8px 16px">Run Sample Trace</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="floating-verdict" class="float-verdict hidden"></div>
+
+      <div class="float-controls">
+        <button id="btn-clear-canvas" title="Clear canvas">Clear</button>
+        <button id="btn-zoom-out" title="Zoom out">−</button>
+        <button id="btn-fit" title="Fit graph">Fit</button>
+        <button id="btn-zoom-in" title="Zoom in">+</button>
+      </div>
+
+      <!-- FLOATING BOTTOM-CENTER QUESTION BAR -->
+      <div class="float-ask-wrap">
+        <!-- UPLOADED FILE INDICATOR PILL (APPEARS AFTER USER UPLOADS) -->
+        <div id="uploaded-pill" class="uploaded-pill hidden">
+          <div class="upill-left" id="btn-preview-uploaded" title="Click to inspect uploaded file">
+            <div id="upill-thumb" class="upill-thumb"></div>
+            <div class="upill-meta">
+              <strong id="upill-name">policy.pdf</strong>
+              <small id="upill-sub">0 rules compiled</small>
+            </div>
+          </div>
+          <div class="upill-actions">
+            <button id="btn-view-uploaded" class="upill-btn" type="button">View</button>
+            <button id="btn-change-uploaded" class="upill-btn upill-btn-white" type="button">Change</button>
+            <button id="btn-remove-uploaded" class="upill-x" type="button" title="Remove uploaded file">×</button>
+          </div>
+        </div>
+
+        <div id="key-popover" class="key-popover hidden">
+          <div class="kp-head">
+            <span>Optional BYO API Key</span>
+            <span class="mono-sm">Never saved</span>
+          </div>
+          <div class="kp-row">
+            <select id="agent-provider">
+              <option value="openai">OpenAI (gpt-4o-mini)</option>
+              <option value="gemini">Gemini (gemini-2.5-flash)</option>
+              <option value="anthropic">Anthropic (claude-3-5-sonnet)</option>
+            </select>
+            <input id="agent-key" type="password" placeholder="Paste API key..." />
+          </div>
+        </div>
+
+        <form id="ask-form" class="float-ask-bar">
+          <svg class="ic ask-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input id="question-input" type="text" placeholder="Ask a policy question (e.g. Can a contractor export EU customer PII with manager approval?)" />
+          <button id="btn-toggle-key" class="bar-icon-btn" type="button" title="Optional BYO API Key">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+          </button>
+          <button id="btn-ask" class="bar-submit-btn" type="submit">Check Rule</button>
+        </form>
+      </div>
+
+      <div class="float-legend">
+        <span><i class="w-line w-solid"></i>Rule Flow</span>
+        <span><i class="w-line w-dash"></i>Overrides</span>
+        <span><i class="w-line w-dots"></i>Conflict / Loop</span>
+      </div>
+
+      <div id="world" class="world">
+        <svg id="wires-svg" class="wires-svg"></svg>
+        <div id="nodes-layer" class="nodes-layer"></div>
+      </div>
+
+      <div id="wire-tip" class="wire-tip hidden"></div>
+    </section>
+  </main>
+
+  <!-- CENTERED INSPECTOR MODAL: EVIDENCE / ALL CLASHES / JUDGE PROOF -->
+  <div id="drawer" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="center-panel">
+      <button id="btn-close-drawer" class="up-close" type="button" title="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+
+      <div class="cp-head">
+        <div class="drawer-tabs">
+          <button class="d-tab active" data-dtab="inspect">Evidence</button>
+          <button class="d-tab" data-dtab="audit">All Clashes</button>
+          <button class="d-tab" data-dtab="judge">Judge Proof</button>
+        </div>
+        <span class="mono-sm">Click any clash or loop to trace it on the graph</span>
+      </div>
+
+      <div class="cp-body">
+        <div id="dtab-inspect" class="d-pane active">
+          <div id="sidebar-evidence" class="cp-grid">
+            <span class="mono-sm">Run a check or click any clause node to inspect line-level quotes.</span>
+          </div>
+        </div>
+        <div id="dtab-audit" class="d-pane"></div>
+        <div id="dtab-judge" class="d-pane">
+          <div class="judge-grid">
+            <div id="benchmark-box" class="cp-card"></div>
+            <div class="cp-card">
+              <div class="cypher-bar" style="margin-top:0">
+                <strong>Executed Relate Cypher</strong>
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span id="cypher-ms" class="mono-sm"></span>
+                  <button id="btn-copy-cypher" class="mini-btn" type="button">Copy</button>
+                </div>
+              </div>
+              <pre id="cypher-box" class="cypher-pre"></pre>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- UNIFIED UPLOAD / PASTE / CIRCULAR PROGRESS MODAL -->
+  <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="up-card">
+      <button id="btn-close-modal" class="up-close" type="button" title="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+
+      <div id="modal-input-view">
+        <div class="up-header">
+          <div>
+            <h3>Upload Policy File</h3>
+            <p>Compile contracts or rules directly into your local Relate graph</p>
+          </div>
+          <div class="up-seg">
+            <button id="mode-file-btn" class="up-seg-btn active" type="button">File</button>
+            <button id="mode-paste-btn" class="up-seg-btn" type="button">Paste</button>
+          </div>
+        </div>
+
+        <div id="pane-file">
+          <label id="drop-zone" class="up-dropzone">
+            <input id="file-input" type="file" accept=".pdf,.md,.txt,.json,.png,.jpg,.jpeg,.webp" hidden />
+            <div class="up-cloud">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M16 16l-4-4-4 4"/>
+                <path d="M12 12v9"/>
+                <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/>
+              </svg>
+            </div>
+            <strong>Drag your file here</strong>
+            <span>or click to browse</span>
+            <div class="up-file-row">
+              <span class="up-choose-pill">Choose file</span>
+              <span id="chosen-file-name" class="up-chosen-name">No file chosen</span>
+            </div>
+          </label>
+        </div>
+
+        <div id="pane-paste" class="hidden">
+          <input id="paste-filename" type="text" value="Emergency_Addendum.md" style="margin-bottom:8px" />
+          <textarea id="paste-text" rows="8" placeholder="Paste Markdown clauses or contract text..."></textarea>
+        </div>
+
+        <div class="up-meta">
+          <div><span>Supported formats:</span> <code>PDF, MD, TXT, JSON, PNG/JPG</code></div>
+          <div><span>Target store:</span> <code>data/policies.rl</code></div>
+        </div>
+
+        <div id="modal-err" class="up-err hidden"></div>
+
+        <div class="up-footer">
+          <button id="btn-modal-reset" class="mini-btn" type="button">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+            Reset
+          </button>
+          <button id="btn-modal-submit" class="up-submit" type="button">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            Upload &amp; Compile
+          </button>
+        </div>
+      </div>
+
+      <div id="modal-loading-view" class="up-loading hidden">
+        <div class="ring-stage">
+          <svg id="progress-ring-svg" class="ring-svg" viewBox="0 0 140 140">
+            <defs>
+              <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop id="grad-stop-1" offset="0%" stop-color="#ffffff" />
+                <stop id="grad-stop-2" offset="100%" stop-color="#a1a1aa" />
+              </linearGradient>
+            </defs>
+            <circle class="ring-track" cx="70" cy="70" r="56" />
+            <circle id="ring-arc" class="ring-arc" cx="70" cy="70" r="56" />
+          </svg>
+          <div id="ring-pct" class="ring-pct">0%</div>
+
+          <div id="done-circle" class="done-circle hidden">
+            <svg viewBox="0 0 24 24" fill="none" stroke="#09090a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </div>
+        </div>
+        <div id="loading-label" class="loading-label">Parsing document clauses…</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FILE PREVIEW MODAL -->
+  <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="up-card" style="width:min(620px,100%)">
+      <button id="btn-close-preview" class="up-close" type="button" title="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+      <div class="up-header">
+        <div>
+          <h3 id="prev-title">Uploaded File</h3>
+          <p id="prev-meta">Parsed into data/policies.rl</p>
+        </div>
+        <button id="btn-prev-change" class="up-submit" type="button">Change File</button>
+      </div>
+      <div id="prev-body" class="prev-body"></div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=8"></script>
+</body>
+</html>

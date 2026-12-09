@@ -1,0 +1,1122 @@
+const TRAPS = {
+  trap1: {
+    question: "Can a contractor export EU customer PII with manager approval?",
+    actor: "Contractor",
+    action: "ExportCustomerPII",
+    conditions: ["RegionIsEU", "ManagerApproval"],
+  },
+  trap2: {
+    question: "Can a SOC2-certified vendor keep persistent production database credentials?",
+    actor: "Vendor",
+    action: "AccessProdDB",
+    conditions: ["SOC2TypeIIValid"],
+  },
+  trap3: {
+    question: "Can a full-time employee use an external LLM via a zero-retention gateway for redacted code?",
+    actor: "FullTimeEmployee",
+    action: "UseExternalLLM",
+    conditions: ["AnonymizedDataOnly", "ZeroRetentionGateway"],
+  },
+  trap4: {
+    question: "Can a contractor export non-EU analytics datasets with manager approval?",
+    actor: "Contractor",
+    action: "ExportCustomerPII",
+    conditions: ["ManagerApproval"],
+  },
+};
+
+const WIRE_COLORS = {
+  TRIGGER: "#71717a",
+  OVERRIDES: "#ffffff",
+  CONFLICTS_WITH: "#d4d4d8",
+  REQUIRES: "#a1a1aa",
+  TRIGGERED_BY: "#a1a1aa",
+  UNLESS: "#a1a1aa",
+  EXEMPTS: "#d4d4d8",
+  VERDICT_ALLOW: "#ffffff",
+  VERDICT_DENY: "#ffffff",
+  VERDICT_CONFLICT: "#e4e4e7",
+};
+
+let fullGraph = null;
+let currentState = {
+  actor: "Contractor",
+  action: "ExportCustomerPII",
+  conditions: new Set(["RegionIsEU", "ManagerApproval"]),
+  lastRes: null,
+  lastCmp: null,
+};
+
+let cam = { x: 40, y: 80, scale: 1 };
+let graphNodes = [];
+let graphWires = [];
+
+const NODE_ICONS = {
+  trigger: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
+  clause: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>`,
+  condition: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.74 0-1.25.4-1.51 1z"/></svg>`,
+  verdict: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+};
+
+function esc(s) {
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function applyTransform() {
+  document.getElementById("world").style.transform = `translate(${cam.x}px, ${cam.y}px) scale(${cam.scale})`;
+}
+
+function openDrawer(tabName) {
+  document.body.classList.add("modal-open");
+  document.getElementById("drawer").classList.remove("hidden");
+  document.querySelectorAll(".d-tab").forEach((t) => t.classList.toggle("active", t.dataset.dtab === tabName));
+  document.querySelectorAll(".d-pane").forEach((p) => p.classList.toggle("active", p.id === `dtab-${tabName}`));
+}
+
+function closeDrawer() {
+  document.getElementById("drawer").classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
+function inspectClauseInDrawer(clause) {
+  const box = document.getElementById("sidebar-evidence");
+  box.innerHTML = `
+    <div class="ev-card ${clause.effect === "DENY" ? "red" : "amber"}">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+        <strong>[${esc(clause.id)}] ${esc(clause.title)}</strong>
+        <span class="mono-sm">${esc(clause.file_name)}:${esc(clause.line_ref)}</span>
+      </div>
+      <div style="margin-top:6px;color:#cbd5e1">"${esc(clause.text)}"</div>
+      <div class="mono-sm" style="margin-top:8px">
+        Effect: ${esc(clause.effect)} · Priority: ${clause.priority} · Section: ${esc(clause.section)}
+      </div>
+    </div>
+  ` + box.innerHTML;
+  openDrawer("inspect");
+}
+
+function buildScenarioFlowGraph(res, cmp) {
+  // Construct detailed left-to-right node cards just like the reference node-editor screenshot:
+  // Col 0: Scenario Trigger Card (Actor + Action dropdowns)
+  // Col 1..N: Active Clauses arranged left-to-right along OVERRIDES / CONFLICT chain
+  // Col N+1: Condition Toggle Cards (live interactive pills!)
+  // Col N+2: Verdict Outcome Card
+  const nodes = [];
+  const wires = [];
+
+  const facets = fullGraph.facets;
+  const activeClauses = res.active_clauses || [];
+
+  // Node 0: Trigger / Request Card
+  nodes.push({
+    id: "req-trigger",
+    kind: "trigger",
+    x: 40,
+    y: 165,
+    headerIcon: NODE_ICONS.trigger,
+    headerTitle: "Scenario Request",
+    badge: "INPUT",
+    badgeClass: "nb-doc",
+    rows: [
+      { key: "Actor", type: "select", field: "actor", options: facets.actors, value: currentState.actor, outPort: "trig-out-actor", portColor: "p-green" },
+      { key: "Action", type: "select", field: "action", options: facets.actions, value: currentState.action, outPort: "trig-out-action", portColor: "p-blue" },
+    ],
+  });
+
+  // Compute override depth so superseded clauses sit left and overriding clauses sit right
+  const ovMap = new Map();
+  (res.override_chain || []).forEach((o) => {
+    if (!ovMap.has(o.from)) ovMap.set(o.from, []);
+    ovMap.get(o.from).push(o.to);
+  });
+
+  // Tier clauses cleanly left-to-right: base clauses at tier 0, overriding clauses at tier 1, 2...
+  const tierOf = new Map();
+  activeClauses.forEach((c) => tierOf.set(c.id, 0));
+  for (let pass = 0; pass < activeClauses.length; pass++) {
+    (res.override_chain || []).forEach((o) => {
+      if (tierOf.has(o.from) && tierOf.has(o.to)) {
+        tierOf.set(o.from, Math.max(tierOf.get(o.from), tierOf.get(o.to) + 1));
+      }
+    });
+  }
+
+  const byTier = new Map();
+  activeClauses.forEach((c) => {
+    const t = tierOf.get(c.id) || 0;
+    if (!byTier.has(t)) byTier.set(t, []);
+    byTier.get(t).push(c);
+  });
+
+  const sortedTiers = Array.from(byTier.keys()).sort((a, b) => a - b);
+  const startClauseX = 335;
+  const colStepX = 285;
+
+  sortedTiers.forEach((tier, colIdx) => {
+    const list = byTier.get(tier);
+    const totalH = list.length * 140;
+    const baseY = Math.max(40, 210 - totalH / 2);
+
+    list.forEach((c, rowIdx) => {
+      const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
+      const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
+
+      const cardRows = [
+        { key: "Clause", value: c.title.slice(0, 18) + (c.title.length > 18 ? "…" : ""), valClass: "", inPort: `in-${c.id}`, portColor: "p-blue" },
+        { key: "Source", value: `${c.file_name.replace(".md", "")}:${c.line_ref}`, valClass: "v-muted" },
+        {
+          key: "Effect",
+          value: c.effect,
+          valClass: valCls,
+          outPort: `out-${c.id}`,
+          portColor: c.effect === "DENY" ? "p-red" : c.effect === "ALLOW" ? "p-green" : "p-amber",
+        },
+      ];
+
+      if ((c.requires || []).length > 0) {
+        cardRows.push({
+          key: "Requires",
+          value: c.requires.join(", "),
+          valClass: "v-blue",
+          outPort: `req-${c.id}`,
+          portColor: "p-blue",
+        });
+      }
+      if ((c.unless_conds || []).length > 0) {
+        cardRows.push({
+          key: "Unless",
+          value: c.unless_conds.join(", "),
+          valClass: "v-purple",
+          outPort: `unl-${c.id}`,
+          portColor: "p-purple",
+        });
+      }
+
+      nodes.push({
+        id: c.id,
+        kind: "clause",
+        clause: c,
+        x: startClauseX + colIdx * colStepX,
+        y: baseY + rowIdx * 165,
+        headerIcon: NODE_ICONS.clause,
+        headerTitle: c.id,
+        badge: c.effect,
+        badgeClass: bCls,
+        rows: cardRows,
+      });
+
+      // Connect trigger card to base-tier clauses
+      if (tier === 0) {
+        wires.push({
+          from: "trig-out-action",
+          to: `in-${c.id}`,
+          label: "GOVERNS",
+          color: WIRE_COLORS.TRIGGER,
+          kind: "normal",
+          reason: `${currentState.actor} → ${currentState.action}`,
+        });
+      }
+    });
+  });
+
+  // Override wires between clauses
+  (res.override_chain || []).forEach((ov) => {
+    wires.push({
+      from: `out-${ov.to}`,
+      to: `in-${ov.from}`,
+      label: "OVERRIDES",
+      color: WIRE_COLORS.OVERRIDES,
+      kind: "override",
+      reason: `${ov.from} overrides ${ov.to}: ${ov.reason}`,
+    });
+  });
+
+  // Conflict wires if surviving clauses disagree
+  if (res.verdict === "AMBIGUOUS_CONFLICT" && (res.winning_clauses || []).length >= 2) {
+    const denies = res.winning_clauses.filter((c) => c.effect === "DENY");
+    const allows = res.winning_clauses.filter((c) => c.effect !== "DENY");
+    denies.forEach((d) =>
+      allows.forEach((a) =>
+        wires.push({
+          from: `out-${d.id}`,
+          to: `in-${a.id}`,
+          label: "CONFLICTS_WITH",
+          color: WIRE_COLORS.CONFLICTS_WITH,
+          kind: "conflict",
+          reason: `Unresolved contradiction between ${d.id} and ${a.id}`,
+        })
+      )
+    );
+  }
+
+  // Gather relevant conditions for interactive Toggle Cards (including trigger flags from inactive clauses if graph returned them)
+  const condSet = new Set(currentState.conditions);
+  activeClauses.forEach((c) => {
+    (c.requires || []).forEach((k) => condSet.add(k));
+    (c.triggered_by || []).forEach((k) => condSet.add(k));
+    (c.unless_conds || []).forEach((k) => condSet.add(k));
+  });
+  (res.blind_spots || []).forEach((b) => {
+    const m = b.match(/needs ([^)]+)\)/);
+    if (m) m[1].split(",").forEach((k) => condSet.add(k.trim()));
+  });
+  const relevantConds = Array.from(condSet);
+  const condX = startClauseX + Math.max(1, sortedTiers.length) * colStepX + 10;
+
+  relevantConds.forEach((cond, idx) => {
+    const isOn = currentState.conditions.has(cond);
+    nodes.push({
+      id: `cond-${cond}`,
+      kind: "condition",
+      compact: true,
+      x: condX,
+      y: 55 + idx * 78,
+      headerIcon: NODE_ICONS.condition,
+      headerTitle: cond,
+      rows: [
+        {
+          key: isOn ? "Active" : "Missing",
+          type: "toggle",
+          condName: cond,
+          isOn,
+          inPort: `cin-${cond}`,
+          outPort: `cout-${cond}`,
+          portColor: isOn ? "p-purple" : "p-blue",
+        },
+      ],
+    });
+
+    // Connect clauses to condition toggle cards
+    activeClauses.forEach((c) => {
+      if ((c.requires || []).includes(cond)) {
+        wires.push({
+          from: `req-${c.id}`,
+          to: `cin-${cond}`,
+          label: "REQUIRES",
+          color: WIRE_COLORS.REQUIRES,
+          kind: "normal",
+          reason: `${c.id} requires ${cond}`,
+        });
+      }
+      if ((c.unless_conds || []).includes(cond)) {
+        wires.push({
+          from: `unl-${c.id}`,
+          to: `cin-${cond}`,
+          label: "UNLESS",
+          color: WIRE_COLORS.UNLESS,
+          kind: "normal",
+          reason: `${c.id} is lifted if ${cond} holds`,
+        });
+      }
+    });
+  });
+
+  // Final Outcome Verdict Card on far right
+  const verdictX = condX + (relevantConds.length > 0 ? 255 : 10);
+  const vCls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
+  const vCol = res.verdict === "ALLOWED" ? "v-green" : res.verdict === "DENIED" ? "v-red" : "v-amber";
+  const vecTop = cmp && cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
+
+  const verdictRows = [
+    { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: res.verdict === "ALLOWED" ? "p-green" : "p-red" },
+    { key: "Latency", value: `${res.latency_ms} ms`, valClass: "v-muted" },
+  ];
+  if (cmp) {
+    verdictRows.push({
+      key: "Vector RAG",
+      value: `${cmp.vector_baseline.naive_verdict}${vecTop ? ` (${vecTop.id})` : ""}`,
+      valClass: cmp.agreement ? "v-green" : "v-red",
+    });
+  }
+
+  nodes.push({
+    id: "out-verdict",
+    kind: "verdict",
+    verdictCard: true,
+    x: verdictX,
+    y: 165,
+    headerIcon: NODE_ICONS.verdict,
+    headerTitle: "Relate Graph Output",
+    badge: res.verdict,
+    badgeClass: vCls,
+    rows: verdictRows,
+  });
+
+  // Connect winning clause(s) -> verdict card
+  (res.winning_clauses || []).forEach((w) => {
+    wires.push({
+      from: `out-${w.id}`,
+      to: "in-verdict",
+      label: "RESOLVES",
+      color: res.verdict === "ALLOWED" ? WIRE_COLORS.VERDICT_ALLOW : res.verdict === "DENIED" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_CONFLICT,
+      kind: res.verdict === "AMBIGUOUS_CONFLICT" ? "conflict" : "normal",
+      reason: res.summary,
+    });
+  });
+
+  return { nodes, wires };
+}
+
+function renderNodesAndWires() {
+  const layer = document.getElementById("nodes-layer");
+  layer.innerHTML = "";
+
+  graphNodes.forEach((n) => {
+    const card = document.createElement("div");
+    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""}`;
+    card.dataset.nodeId = n.id;
+    card.style.left = `${n.x}px`;
+    card.style.top = `${n.y}px`;
+
+    const badgeHtml = n.badge ? `<span class="nc-badge ${n.badgeClass || ""}">${esc(n.badge)}</span>` : "";
+    let html = `<div class="nc-head">
+      <span class="nc-head-left">${n.headerIcon || ""}<span class="nc-title">${esc(n.headerTitle)}</span></span>
+      ${badgeHtml}
+    </div><div class="nc-rows">`;
+
+    n.rows.forEach((r) => {
+      const inPort = r.inPort ? `<span class="port port-in ${r.portColor || ""}" data-port="${esc(r.inPort)}"></span>` : "";
+      const outPort = r.outPort ? `<span class="port port-out ${r.portColor || ""}" data-port="${esc(r.outPort)}"></span>` : "";
+
+      if (r.type === "select") {
+        const opts = r.options.map((o) => `<option value="${esc(o)}" ${o === r.value ? "selected" : ""}>${esc(o)}</option>`).join("");
+        html += `<div class="nc-row">${inPort}<span class="nc-key">${esc(r.key)}</span><select class="nc-select" data-field="${esc(r.field)}">${opts}</select>${outPort}</div>`;
+      } else if (r.type === "toggle") {
+        html += `<div class="nc-row">${inPort}<span class="nc-key">${esc(r.key)}</span><span class="sw-pill ${r.isOn ? "on" : ""}" data-cond="${esc(r.condName)}"></span>${outPort}</div>`;
+      } else {
+        html += `<div class="nc-row">${inPort}<span class="nc-key">${esc(r.key)}</span><span class="nc-val ${r.valClass || ""}">${esc(r.value)}</span>${outPort}</div>`;
+      }
+    });
+
+    html += `</div>`;
+    card.innerHTML = html;
+
+    // Bind inline select changes inside Trigger node
+    card.querySelectorAll(".nc-select").forEach((sel) => {
+      sel.addEventListener("mousedown", (e) => e.stopPropagation());
+      sel.addEventListener("change", (e) => {
+        currentState[e.target.dataset.field] = e.target.value;
+        evaluateCurrentState();
+      });
+    });
+
+    // Bind inline condition toggles right inside Condition cards
+    card.querySelectorAll(".sw-pill").forEach((sw) => {
+      sw.addEventListener("mousedown", (e) => e.stopPropagation());
+      sw.addEventListener("click", (e) => {
+        const cond = e.target.dataset.cond;
+        if (currentState.conditions.has(cond)) currentState.conditions.delete(cond);
+        else currentState.conditions.add(cond);
+        evaluateCurrentState();
+      });
+    });
+
+    // Click clause card header to open full verbatim quote in drawer
+    if (n.clause) {
+      card.querySelector(".nc-head").addEventListener("dblclick", () => inspectClauseInDrawer(n.clause));
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".nc-select, .sw-pill")) return;
+        document.querySelectorAll(".node-card").forEach((c) => c.classList.remove("selected"));
+        card.classList.add("selected");
+      });
+    }
+
+    // Drag individual node cards
+    card.addEventListener("mousedown", (e) => {
+      if (e.target.closest("select, .sw-pill")) return;
+      e.stopPropagation();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = n.x;
+      const origY = n.y;
+
+      const onMove = (mv) => {
+        n.x = origX + (mv.clientX - startX) / cam.scale;
+        n.y = origY + (mv.clientY - startY) / cam.scale;
+        card.style.left = `${n.x}px`;
+        card.style.top = `${n.y}px`;
+        drawWires();
+      };
+      const onUp = () => {
+        window.removeEventListener("mousemove", onMove);
+        window.removeEventListener("mouseup", onUp);
+      };
+      window.addEventListener("mousemove", onMove);
+      window.addEventListener("mouseup", onUp);
+    });
+
+    layer.appendChild(card);
+  });
+
+  drawWires();
+}
+
+function getPortCenter(portName) {
+  const el = document.querySelector(`[data-port="${CSS.escape(portName)}"]`);
+  if (!el) return null;
+  const worldRect = document.getElementById("world").getBoundingClientRect();
+  const portRect = el.getBoundingClientRect();
+  return {
+    x: (portRect.left + portRect.width / 2 - worldRect.left) / cam.scale,
+    y: (portRect.top + portRect.height / 2 - worldRect.top) / cam.scale,
+  };
+}
+
+function drawWires() {
+  const svg = document.getElementById("wires-svg");
+  svg.innerHTML = "";
+  const tip = document.getElementById("wire-tip");
+
+  graphWires.forEach((w) => {
+    const p1 = getPortCenter(w.from);
+    const p2 = getPortCenter(w.to);
+    if (!p1 || !p2) return;
+
+    const dx = Math.max(55, Math.abs(p2.x - p1.x) * 0.45);
+    const d = `M ${p1.x} ${p1.y} C ${p1.x + dx} ${p1.y}, ${p2.x - dx} ${p2.y}, ${p2.x} ${p2.y}`;
+
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    path.setAttribute("stroke", w.color || "#60a5fa");
+    path.setAttribute("class", `wire-path ${w.kind === "override" ? "is-override" : w.kind === "conflict" ? "is-conflict" : ""}`);
+
+    path.addEventListener("mouseenter", (e) => {
+      tip.innerHTML = `<strong>${esc(w.label)}</strong><br><span style="color:#9ca3b5">${esc(w.reason || "")}</span>`;
+      tip.style.left = `${e.clientX + 12}px`;
+      tip.style.top = `${e.clientY + 12}px`;
+      tip.classList.remove("hidden");
+    });
+    path.addEventListener("mousemove", (e) => {
+      tip.style.left = `${e.clientX + 12}px`;
+      tip.style.top = `${e.clientY + 12}px`;
+    });
+    path.addEventListener("mouseleave", () => tip.classList.add("hidden"));
+
+    svg.appendChild(path);
+  });
+}
+
+function fitGraph() {
+  if (graphNodes.length === 0) return;
+  const vp = document.getElementById("canvas-viewport").getBoundingClientRect();
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  graphNodes.forEach((n) => {
+    minX = Math.min(minX, n.x);
+    minY = Math.min(minY, n.y);
+    maxX = Math.max(maxX, n.x + 250);
+    maxY = Math.max(maxY, n.y + 175);
+  });
+  const gw = maxX - minX;
+  const gh = maxY - minY;
+  const scale = Math.min(1.05, Math.min((vp.width - 80) / gw, (vp.height - 130) / gh));
+  cam.scale = Math.max(0.45, scale);
+  cam.x = (vp.width - gw * cam.scale) / 2 - minX * cam.scale;
+  cam.y = Math.max(76, (vp.height - gh * cam.scale) / 2 - minY * cam.scale);
+  applyTransform();
+}
+
+function clearCanvas() {
+  graphNodes = [];
+  graphWires = [];
+  document.getElementById("nodes-layer").innerHTML = "";
+  document.getElementById("wires-svg").innerHTML = "";
+  document.getElementById("floating-verdict").classList.add("hidden");
+  document.getElementById("empty-canvas").classList.remove("hidden");
+  document.getElementById("sidebar-evidence").innerHTML =
+    `<span class="mono-sm">Run a check or upload a file to inspect evidence.</span>`;
+  document.querySelectorAll(".preset-pill").forEach((p) => p.classList.remove("active"));
+  document.getElementById("dd-scenario-label").textContent = "Scenarios";
+}
+
+function updateSidePanels(res, cmp = null) {
+  document.getElementById("empty-canvas").classList.add("hidden");
+  const fv = document.getElementById("floating-verdict");
+  fv.classList.remove("hidden");
+  const cls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
+
+  let cmpLine = "";
+  if (cmp) {
+    const top = cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
+    cmpLine = `<div class="fv-cmp">
+      <span>Vector RAG: <strong style="color:#a1a1aa">${esc(cmp.vector_baseline.naive_verdict)}</strong> ${top ? `(${esc(top.id)})` : ""}</span>
+      <span>Relate Graph: <strong style="color:#ffffff">${esc(res.verdict)}</strong> (${res.override_chain.length} hops)</span>
+    </div>`;
+  }
+
+  fv.innerHTML = `
+    <div class="fv-top">
+      <span class="fv-pill ${cls}">${esc(res.verdict)}</span>
+      <span class="mono-sm">${res.latency_ms} ms</span>
+      <button id="btn-verdict-quotes" class="mini-btn" type="button" style="margin-left:auto;padding:2px 8px;font-size:10.5px">Evidence &amp; Quotes →</button>
+    </div>
+    <div style="font-size:12px;font-weight:500">${esc(res.summary)}</div>
+    ${cmpLine}
+  `;
+  const evBtn = document.getElementById("btn-verdict-quotes");
+  if (evBtn) evBtn.addEventListener("click", () => openDrawer("inspect"));
+
+  // Sidebar evidence cards
+  let evHtml = "";
+  (res.override_chain || []).forEach((ov) => {
+    evHtml += `<div class="ev-card amber">
+      <strong>${esc(ov.from)} → ${esc(ov.to)}</strong>
+      <div class="mono-sm">${esc(ov.from_ref)}</div>
+      <div class="ev-quote">${esc(ov.reason)}</div>
+    </div>`;
+  });
+  (res.winning_clauses || []).forEach((c) => {
+    evHtml += `<div class="ev-card ${c.effect === "DENY" ? "red" : ""}">
+      <strong>[${esc(c.id)}] ${esc(c.title)}</strong>
+      <div class="mono-sm">${esc(c.file_name)}:${esc(c.line_ref)}</div>
+      <div class="ev-quote">"${esc(c.text)}"</div>
+    </div>`;
+  });
+  document.getElementById("sidebar-evidence").innerHTML = evHtml || `<span class="mono-sm">No matching clauses.</span>`;
+  document.getElementById("cypher-box").textContent = res.cypher || "";
+  document.getElementById("cypher-ms").textContent = `${res.latency_ms} ms`;
+
+  const built = buildScenarioFlowGraph(res, cmp);
+  graphNodes = built.nodes;
+  graphWires = built.wires;
+  fitGraph();
+  renderNodesAndWires();
+  requestAnimationFrame(drawWires);
+}
+
+async function evaluateCurrentState() {
+  const resp = await fetch("/api/evaluate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      actor: currentState.actor,
+      action: currentState.action,
+      conditions: Array.from(currentState.conditions),
+    }),
+  });
+  const res = await resp.json();
+  currentState.lastRes = res;
+  updateSidePanels(res, null);
+}
+
+const TRAP_LABELS = {
+  trap1: "EU PII Override",
+  trap2: "Vendor DB Conflict",
+  trap3: "AI Gateway Loop",
+  trap4: "Non-EU Fallback",
+};
+
+async function runTrap(key) {
+  const trap = TRAPS[key];
+  document.querySelectorAll(".preset-pill").forEach((p) => p.classList.toggle("active", p.dataset.trap === key));
+  document.getElementById("dd-scenario-label").textContent = TRAP_LABELS[key] || "Scenarios";
+  document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+  currentState.actor = trap.actor;
+  currentState.action = trap.action;
+  currentState.conditions = new Set(trap.conditions);
+  document.getElementById("question-input").value = trap.question;
+
+  const resp = await fetch("/api/compare", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(trap),
+  });
+  const cmp = await resp.json();
+  currentState.lastRes = cmp.graph_reasoning;
+  currentState.lastCmp = cmp;
+  updateSidePanels(cmp.graph_reasoning, cmp);
+}
+
+async function runAnalyzeAll() {
+  const resp = await fetch("/api/scan");
+  const data = await resp.json();
+
+  let html = `<div class="audit-summary-row">
+    <span class="nc-badge nb-req">${data.counts.conflicts} Cross-Doc Conflicts</span>
+    <span class="nc-badge nb-deny">${data.counts.cycles} Override Cycle</span>
+    <span class="nc-badge nb-doc">${data.counts.loopholes} Exemption Loopholes</span>
+  </div><div class="cp-grid">`;
+
+  data.cycles.forEach((cyc) => {
+    html += `<button class="clash-btn-card" data-trace-actor="FullTimeEmployee" data-trace-action="UseExternalLLM" data-trace-conds="AnonymizedDataOnly,ZeroRetentionGateway">
+      <div class="clash-top">
+        <strong>Circular Override Loop</strong>
+        <span class="dd-tag">Trace →</span>
+      </div>
+      <div class="mono-sm">${esc(cyc.cycle_ids.join(" → "))}</div>
+    </button>`;
+  });
+
+  data.conflicts.forEach((c) => {
+    const conds = [...(c.triggers_a || []), ...(c.triggers_b || [])].join(",");
+    html += `<button class="clash-btn-card" data-trace-actor="${esc(c.actor)}" data-trace-action="${esc(c.action)}" data-trace-conds="${esc(conds)}">
+      <div class="clash-top">
+        <strong>${esc(c.actor)} · ${esc(c.action)}</strong>
+        <span class="dd-tag">Trace →</span>
+      </div>
+      <div class="clash-vs">
+        <div class="clash-side">
+          <strong>${esc(c.clause_a)} · ${esc(c.effect_a)}</strong>
+          ${esc(c.quote_a)}
+        </div>
+        <div class="clash-side">
+          <strong>${esc(c.clause_b)} · ${esc(c.effect_b)}</strong>
+          ${esc(c.quote_b)}
+        </div>
+      </div>
+    </button>`;
+  });
+
+  data.loopholes.forEach((l) => {
+    html += `<button class="clash-btn-card" data-trace-actor="${esc(l.actor)}" data-trace-action="${esc(l.action)}" data-trace-conds="EmergencyIncidentDeclared">
+      <div class="clash-top">
+        <strong>Exemption Loophole · ${esc(l.exempt_clause)}</strong>
+        <span class="dd-tag">Trace →</span>
+      </div>
+      <div class="mono-sm">${esc(l.actor)} exempted from ${esc(l.base_clause)} (${esc((l.impacted_controls || []).join(", "))})</div>
+    </button>`;
+  });
+
+  html += `</div>`;
+  const auditPane = document.getElementById("dtab-audit");
+  auditPane.innerHTML = html;
+  auditPane.querySelectorAll(".clash-btn-card").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      currentState.actor = btn.dataset.traceActor;
+      currentState.action = btn.dataset.traceAction;
+      const condList = (btn.dataset.traceConds || "").split(",").filter(Boolean);
+      currentState.conditions = new Set(condList);
+      closeDrawer();
+      await evaluateCurrentState();
+    });
+  });
+
+  document.getElementById("cypher-box").textContent = data.cypher.conflicts;
+  document.getElementById("cypher-ms").textContent = `${data.latency_ms} ms`;
+  openDrawer("audit");
+}
+
+async function runAskQuestion() {
+  const question = document.getElementById("question-input").value.trim();
+  if (!question) return;
+  const provider = document.getElementById("agent-provider").value;
+  const apiKey = document.getElementById("agent-key").value.trim();
+
+  const resp = await fetch("/api/agent-ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ question, provider, api_key: apiKey || null }),
+  });
+  const data = await resp.json();
+  if (!resp.ok) return alert(data.detail || "Question failed");
+
+  if (data.inferred_scenario) {
+    currentState.actor = data.inferred_scenario.actor;
+    currentState.action = data.inferred_scenario.action;
+    currentState.conditions = new Set(data.inferred_scenario.conditions || []);
+  }
+  if (data.graph_result) updateSidePanels(data.graph_result);
+}
+
+const SAMPLE_PASTE_MD = `# Emergency Addendum
+## Clause 4.1: Emergency EU Contractor Override
+ALLOW Contractor ExportCustomerPII during EmergencyIncidentDeclared. OVERRIDES PRIV-9.3, REM-3.6. REQUIRES WrittenCISOApproval.
+`;
+
+let pendingFile = null;
+let modalTab = "file"; // "file" | "paste"
+let uploadedAsset = null; // { name, meta, objectUrl, isImage, previewText }
+const RING_CIRC = 2 * Math.PI * 56; // 351.86
+
+function renderUploadedPill() {
+  const pill = document.getElementById("uploaded-pill");
+  if (!uploadedAsset) {
+    pill.classList.add("hidden");
+    return;
+  }
+  pill.classList.remove("hidden");
+  document.getElementById("upill-name").textContent = uploadedAsset.name;
+  document.getElementById("upill-sub").textContent = uploadedAsset.meta;
+  const thumb = document.getElementById("upill-thumb");
+  if (uploadedAsset.isImage && uploadedAsset.objectUrl) {
+    thumb.innerHTML = `<img src="${uploadedAsset.objectUrl}" alt="Uploaded preview" />`;
+  } else {
+    thumb.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>`;
+  }
+}
+
+function openPreviewModal() {
+  if (!uploadedAsset) return;
+  document.body.classList.add("modal-open");
+  document.getElementById("prev-title").textContent = uploadedAsset.name;
+  document.getElementById("prev-meta").textContent = uploadedAsset.meta;
+  const body = document.getElementById("prev-body");
+  if (uploadedAsset.isImage && uploadedAsset.objectUrl) {
+    body.innerHTML = `<img src="${uploadedAsset.objectUrl}" alt="${esc(uploadedAsset.name)}" />`;
+  } else {
+    body.innerHTML = `<pre class="prev-text">${esc(uploadedAsset.previewText || "No text preview available.")}</pre>`;
+  }
+  document.getElementById("preview-modal").classList.remove("hidden");
+}
+
+function closePreviewModal() {
+  document.getElementById("preview-modal").classList.add("hidden");
+  document.body.classList.remove("modal-open");
+}
+
+function setModalOpen(isOpen, tab = "file") {
+  const modal = document.getElementById("upload-modal");
+  document.body.classList.toggle("modal-open", isOpen);
+  modal.classList.toggle("hidden", !isOpen);
+  if (isOpen) {
+    document.getElementById("modal-input-view").classList.remove("hidden");
+    document.getElementById("modal-loading-view").classList.add("hidden");
+    document.getElementById("modal-err").classList.add("hidden");
+    switchModalTab(tab);
+  }
+}
+
+function switchModalTab(tab) {
+  modalTab = tab;
+  document.getElementById("mode-file-btn").classList.toggle("active", tab === "file");
+  document.getElementById("mode-paste-btn").classList.toggle("active", tab === "paste");
+  document.getElementById("pane-file").classList.toggle("hidden", tab !== "file");
+  document.getElementById("pane-paste").classList.toggle("hidden", tab !== "paste");
+  if (tab === "paste") {
+    const area = document.getElementById("paste-text");
+    if (!area.value.trim()) area.value = SAMPLE_PASTE_MD;
+  }
+}
+
+function setProgressRing(pct, labelText) {
+  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const arc = document.getElementById("ring-arc");
+  const s1 = document.getElementById("grad-stop-1");
+  const s2 = document.getElementById("grad-stop-2");
+  const pctEl = document.getElementById("ring-pct");
+  const doneEl = document.getElementById("done-circle");
+  const svgEl = document.getElementById("progress-ring-svg");
+
+  arc.style.strokeDashoffset = RING_CIRC * (1 - clamped / 100);
+  pctEl.textContent = `${clamped}%`;
+  document.getElementById("loading-label").textContent = labelText;
+
+  if (clamped < 40) {
+    s1.setAttribute("stop-color", "#a1a1aa");
+    s2.setAttribute("stop-color", "#ffffff");
+  } else {
+    s1.setAttribute("stop-color", "#d4d4d8");
+    s2.setAttribute("stop-color", "#ffffff");
+  }
+  arc.style.filter = "drop-shadow(0 0 8px rgba(255, 255, 255, 0.35))";
+
+  if (clamped >= 100) {
+    svgEl.classList.add("hidden");
+    pctEl.classList.add("hidden");
+    doneEl.classList.remove("hidden");
+  } else {
+    svgEl.classList.remove("hidden");
+    pctEl.classList.remove("hidden");
+    doneEl.classList.add("hidden");
+  }
+}
+
+async function runUploadWithProgress(doRequestFn) {
+  document.getElementById("modal-input-view").classList.add("hidden");
+  document.getElementById("modal-loading-view").classList.remove("hidden");
+  setProgressRing(8, "Reading document clauses…");
+
+  let pct = 12;
+  const ticker = setInterval(() => {
+    if (pct < 86) {
+      pct += pct < 40 ? 7 : 4;
+      const msg =
+        pct < 35
+          ? "Extracting actors, actions & overrides…"
+          : pct < 65
+          ? "Embedding 384-dim vectors…"
+          : "Compiling Relate .rl graph & vector index…";
+      setProgressRing(pct, msg);
+    }
+  }, 160);
+
+  try {
+    const data = await doRequestFn();
+    clearInterval(ticker);
+    setProgressRing(92, "Finalizing Relate store…");
+    await new Promise((r) => setTimeout(r, 220));
+    setProgressRing(100, "Compiled into data/policies.rl");
+    await new Promise((r) => setTimeout(r, 650));
+
+    setModalOpen(false);
+    renderUploadedPill();
+    await refreshGraphData();
+    if (data.focus) {
+      currentState.actor = data.focus.actor;
+      currentState.action = data.focus.action;
+      currentState.conditions = new Set(data.focus.conditions || []);
+      await evaluateCurrentState();
+    } else {
+      await runAnalyzeAll();
+    }
+  } catch (err) {
+    clearInterval(ticker);
+    document.getElementById("modal-loading-view").classList.add("hidden");
+    document.getElementById("modal-input-view").classList.remove("hidden");
+    const errEl = document.getElementById("modal-err");
+    errEl.textContent = err.message || "Compilation failed.";
+    errEl.classList.remove("hidden");
+  }
+}
+
+async function handleModalSubmit() {
+  if (modalTab === "file") {
+    if (!pendingFile) {
+      const errEl = document.getElementById("modal-err");
+      errEl.textContent = "Please choose or drop a .pdf, .md, .txt, or .json file first.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    const file = pendingFile;
+    const isImage = /\.(png|jpe?g|webp)$/i.test(file.name);
+    const localUrl = isImage ? URL.createObjectURL(file) : null;
+    const localText = !isImage && /\.(md|txt|json)$/i.test(file.name) ? await file.text() : "";
+    await runUploadWithProgress(async () => {
+      const form = new FormData();
+      form.append("file", file);
+      form.append("include_samples", "true");
+      const resp = await fetch("/api/upload-file", { method: "POST", body: form });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Upload failed");
+      if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+      uploadedAsset = {
+        name: file.name,
+        meta: `${data.clause_count || 1} rule${(data.clause_count || 1) === 1 ? "" : "s"} compiled`,
+        isImage,
+        objectUrl: localUrl,
+        previewText: data.preview_text || localText,
+      };
+      return data;
+    });
+    pendingFile = null;
+    document.getElementById("chosen-file-name").textContent = "No file chosen";
+  } else {
+    const filename = document.getElementById("paste-filename").value.trim() || "Emergency_Addendum.md";
+    const content = document.getElementById("paste-text").value;
+    if (!content.trim()) {
+      const errEl = document.getElementById("modal-err");
+      errEl.textContent = "Please paste policy text first.";
+      errEl.classList.remove("hidden");
+      return;
+    }
+    await runUploadWithProgress(async () => {
+      const resp = await fetch("/api/import-policy", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename, content }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.detail || "Compilation failed");
+      if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+      uploadedAsset = {
+        name: filename,
+        meta: `${data.clause_count || 1} rule${(data.clause_count || 1) === 1 ? "" : "s"} compiled`,
+        isImage: false,
+        objectUrl: null,
+        previewText: data.preview_text || content,
+      };
+      return data;
+    });
+  }
+}
+
+async function loadBenchmark() {
+  const resp = await fetch("/api/benchmark");
+  const data = await resp.json();
+  const rows = Object.entries(data.by_category)
+    .map(([cat, s]) => `<tr><td>${esc(cat)}</td><td style="color:#a1a1aa">${s.vec}/${s.total} (${s.vec_pct}%)</td><td><strong>${s.graph}/${s.total} (${s.graph_pct}%)</strong></td></tr>`)
+    .join("");
+  document.getElementById("benchmark-box").innerHTML = `
+    <div><strong>24-Scenario Benchmark:</strong> Vector RAG <strong style="color:#a1a1aa">${data.vector_accuracy}%</strong> vs Relate Graph <strong style="color:#ffffff">${data.graph_accuracy}%</strong></div>
+    <table class="bench-table"><thead><tr><th>Category</th><th>Vector RAG</th><th>Relate Graph</th></tr></thead><tbody>${rows}</tbody></table>
+  `;
+}
+
+async function refreshGraphData() {
+  const resp = await fetch("/api/graph");
+  fullGraph = await resp.json();
+  const docs = fullGraph.nodes.filter((n) => n.type === "Document");
+  document.getElementById("store-badge-text").textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules · policies.rl`;
+  document.getElementById("doc-list").innerHTML = docs.map((d) => `<span class="doc-chip">${esc(d.file_name || d.id)}</span>`).join("");
+}
+
+function setupPanZoom() {
+  const vp = document.getElementById("canvas-viewport");
+  vp.addEventListener("mousedown", (e) => {
+    if (e.target.closest(".node-card, .float-verdict, .float-controls, .float-legend")) return;
+    vp.classList.add("panning");
+    const sx = e.clientX - cam.x;
+    const sy = e.clientY - cam.y;
+    const onMove = (mv) => {
+      cam.x = mv.clientX - sx;
+      cam.y = mv.clientY - sy;
+      applyTransform();
+    };
+    const onUp = () => {
+      vp.classList.remove("panning");
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  });
+
+  vp.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.08 : 0.92;
+    const rect = vp.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const nextScale = Math.min(1.6, Math.max(0.35, cam.scale * factor));
+    cam.x = mx - ((mx - cam.x) / cam.scale) * nextScale;
+    cam.y = my - ((my - cam.y) / cam.scale) * nextScale;
+    cam.scale = nextScale;
+    applyTransform();
+  }, { passive: false });
+
+  document.getElementById("btn-zoom-in").addEventListener("click", () => {
+    cam.scale = Math.min(1.6, cam.scale * 1.15);
+    applyTransform();
+  });
+  document.getElementById("btn-zoom-out").addEventListener("click", () => {
+    cam.scale = Math.max(0.35, cam.scale * 0.85);
+    applyTransform();
+  });
+  document.getElementById("btn-fit").addEventListener("click", fitGraph);
+}
+
+async function bootstrap() {
+  await refreshGraphData();
+  loadBenchmark();
+  setupPanZoom();
+
+  document.querySelectorAll(".nav-dd").forEach((dd) => {
+    dd.addEventListener("mouseenter", () => {
+      document.querySelectorAll(".nav-dd").forEach((other) => {
+        if (other !== dd) other.classList.remove("open");
+      });
+    });
+  });
+
+  document.querySelectorAll(".dd-trigger").forEach((trg) => {
+    trg.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const parent = trg.closest(".nav-dd");
+      const wasOpen = parent.classList.contains("open");
+      document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+      if (!wasOpen) parent.classList.add("open");
+    });
+  });
+  document.addEventListener("click", () =>
+    document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"))
+  );
+
+  document.querySelectorAll(".preset-pill").forEach((p) => p.addEventListener("click", () => runTrap(p.dataset.trap)));
+  document.getElementById("btn-analyze").addEventListener("click", runAnalyzeAll);
+  document.getElementById("ask-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    runAskQuestion();
+  });
+  document.getElementById("btn-toggle-key").addEventListener("click", () => {
+    const pop = document.getElementById("key-popover");
+    pop.classList.toggle("hidden");
+    document.getElementById("btn-toggle-key").classList.toggle("active", !pop.classList.contains("hidden"));
+  });
+  document.getElementById("btn-open-judge").addEventListener("click", () => {
+    document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+    openDrawer("judge");
+  });
+  document.getElementById("btn-close-drawer").addEventListener("click", closeDrawer);
+  document.getElementById("btn-copy-cypher").addEventListener("click", async (e) => {
+    const txt = document.getElementById("cypher-box").textContent;
+    if (navigator.clipboard) await navigator.clipboard.writeText(txt);
+    e.target.textContent = "Copied";
+    setTimeout(() => (e.target.textContent = "Copy"), 1200);
+  });
+  document.querySelectorAll(".d-tab").forEach((t) => t.addEventListener("click", () => openDrawer(t.dataset.dtab)));
+
+  const dz = document.getElementById("drop-zone");
+  const fi = document.getElementById("file-input");
+  const setPickedFile = (file) => {
+    if (!file) return;
+    pendingFile = file;
+    document.getElementById("chosen-file-name").textContent = file.name;
+    document.getElementById("modal-err").classList.add("hidden");
+  };
+  fi.addEventListener("change", (e) => setPickedFile(e.target.files[0]));
+  dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
+  dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
+  dz.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dz.classList.remove("drag");
+    if (e.dataTransfer.files[0]) setPickedFile(e.dataTransfer.files[0]);
+  });
+
+  document.getElementById("btn-empty-upload").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("btn-hero-plus").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("btn-close-modal").addEventListener("click", () => setModalOpen(false));
+  document.getElementById("btn-view-uploaded").addEventListener("click", openPreviewModal);
+  document.getElementById("btn-preview-uploaded").addEventListener("click", openPreviewModal);
+  document.getElementById("btn-change-uploaded").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("btn-prev-change").addEventListener("click", () => {
+    closePreviewModal();
+    setModalOpen(true, "file");
+  });
+  document.getElementById("btn-close-preview").addEventListener("click", closePreviewModal);
+  document.getElementById("btn-remove-uploaded").addEventListener("click", async () => {
+    if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+    uploadedAsset = null;
+    renderUploadedPill();
+    await fetch("/api/reset-store", { method: "POST" });
+    await refreshGraphData();
+    clearCanvas();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      setModalOpen(false);
+      closePreviewModal();
+      closeDrawer();
+    }
+  });
+  document.getElementById("mode-file-btn").addEventListener("click", () => switchModalTab("file"));
+  document.getElementById("mode-paste-btn").addEventListener("click", () => switchModalTab("paste"));
+  document.getElementById("btn-modal-submit").addEventListener("click", handleModalSubmit);
+  document.getElementById("btn-modal-reset").addEventListener("click", async () => {
+    pendingFile = null;
+    document.getElementById("chosen-file-name").textContent = "No file chosen";
+    document.getElementById("paste-text").value = "";
+    await fetch("/api/reset-store", { method: "POST" });
+    if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+    uploadedAsset = null;
+    renderUploadedPill();
+    await refreshGraphData();
+    setModalOpen(false);
+    clearCanvas();
+  });
+
+  document.getElementById("btn-reset-samples").addEventListener("click", async () => {
+    await fetch("/api/reset-store", { method: "POST" });
+    if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
+    uploadedAsset = null;
+    renderUploadedPill();
+    await refreshGraphData();
+    clearCanvas();
+  });
+
+  document.getElementById("btn-empty-demo").addEventListener("click", () => runTrap("trap1"));
+  document.getElementById("btn-clear-canvas").addEventListener("click", clearCanvas);
+
+  // Start clean with no pre-drawn graph until user takes an action!
+  clearCanvas();
+}
+
+bootstrap();
