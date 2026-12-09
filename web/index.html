@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=26" />
+  <link rel="stylesheet" href="/static/styles.css?v=27" />
 </head>
 <body>
   <header class="topbar">
@@ -133,7 +133,7 @@
             </svg>
           </button>
           <h3>Add Policy, PDF, or Contract</h3>
-          <p>Click + to upload a file, ask a rule question below, or choose a scenario in the top bar.</p>
+          <p>Click + to upload a file, tap Chat on the right edge, or choose a scenario in the top bar.</p>
           <div class="empty-actions">
             <button id="btn-empty-upload" class="ask-btn" style="width:auto;margin:0;padding:8px 16px">Upload File</button>
             <button id="btn-empty-demo" class="mini-btn" style="padding:8px 16px">Run Sample Trace</button>
@@ -148,17 +148,6 @@
         <button id="btn-zoom-out" title="Zoom out">−</button>
         <button id="btn-fit" title="Fit graph">Fit</button>
         <button id="btn-zoom-in" title="Zoom in">+</button>
-      </div>
-
-      <!-- FLOATING BOTTOM-CENTER QUESTION BAR -->
-      <div class="float-ask-wrap">
-        <div id="quick-prompts" class="quick-prompts"></div>
-
-        <form id="ask-form" class="float-ask-bar">
-          <svg class="ic ask-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="question-input" type="text" placeholder="Ask how policies apply, what's missing, or resolve a conflict…" />
-          <button id="btn-ask" class="bar-submit-btn" type="submit">Solve</button>
-        </form>
       </div>
 
       <!-- RIGHT-EDGE CHATTER NOTCH -->
@@ -388,6 +377,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=27"></script>
 </body>
 </html>

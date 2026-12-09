@@ -776,13 +776,11 @@ function updateSidePanels(res, cmp = null) {
   const evBtn = document.getElementById("btn-verdict-quotes");
   if (evBtn) evBtn.addEventListener("click", () => openDrawer("inspect"));
 
-  // Sync Edge Dock chat ring color with verdict
+  // Sync Edge Dock chat ring color with verdict while keeping clear "Chat" label
   const dockArc = document.getElementById("dock-chat-arc");
-  const dockPct = document.getElementById("dock-chat-pct");
-  if (dockArc && dockPct) {
+  if (dockArc) {
     dockArc.setAttribute("stroke", res.verdict === "ALLOWED" ? "#3d9e6f" : res.verdict === "DENIED" ? "#c94a4a" : "#b8933e");
     dockArc.setAttribute("stroke-dashoffset", res.verdict === "ALLOWED" ? "0" : "18");
-    dockPct.textContent = res.verdict === "ALLOWED" ? "Pass" : res.verdict === "DENIED" ? "Deny" : "Clash";
   }
 
   // Sidebar evidence cards
@@ -843,7 +841,6 @@ async function runTrap(key) {
   currentState.actor = trap.actor;
   currentState.action = trap.action;
   currentState.conditions = new Set(trap.conditions);
-  document.getElementById("question-input").value = trap.question;
 
   const resp = await fetch("/api/compare", {
     method: "POST",
@@ -971,21 +968,6 @@ function getSuggestedPrompts() {
   return prompts.slice(0, 4);
 }
 
-function renderQuickPrompts() {
-  const bar = document.getElementById("quick-prompts");
-  if (!bar) return;
-  const prompts = getSuggestedPrompts();
-  bar.innerHTML = prompts
-    .map((p) => `<button class="qp-chip" type="button" data-q="${esc(p.text)}">${esc(p.text)}</button>`)
-    .join("");
-  bar.querySelectorAll(".qp-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById("question-input").value = btn.dataset.q;
-      runAskQuestion();
-    });
-  });
-}
-
 function renderChatWelcomeGuide() {
   const box = document.getElementById("chat-messages");
   if (!box) return;
@@ -1012,20 +994,15 @@ function renderChatWelcomeGuide() {
     </div>
   `;
   box.querySelectorAll(".chat-guide-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      document.getElementById("question-input").value = btn.dataset.q;
-      runAskQuestion();
-    });
+    btn.addEventListener("click", () => runAskQuestion(btn.dataset.q));
   });
 }
 
 async function runAskQuestion(overrideQuestion = null) {
-  const mainInput = document.getElementById("question-input");
   const inlineInput = document.getElementById("chat-inline-input");
-  const question = (overrideQuestion ?? mainInput.value).trim();
+  const question = (overrideQuestion ?? (inlineInput ? inlineInput.value : "")).trim();
   if (!question) return;
-  mainInput.value = question;
-  if (inlineInput && overrideQuestion !== null) inlineInput.value = "";
+  if (inlineInput) inlineInput.value = "";
 
   toggleChatPanel(true);
   const box = document.getElementById("chat-messages");
@@ -1501,7 +1478,6 @@ async function refreshGraphData() {
     `<strong>${docs.length} docs</strong> <span class="pill-sep">·</span> ${fullGraph.stats.clauses} rules <span class="pill-sep">·</span> <span class="pill-file">policies.rl</span>`;
   const scopeSub = document.getElementById("chat-scope-sub");
   if (scopeSub) scopeSub.textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules`;
-  renderQuickPrompts();
   if (chatPanelOpen && !document.querySelector("#chat-messages .chat-user-bubble")) {
     renderChatWelcomeGuide();
   }
@@ -1652,10 +1628,6 @@ async function bootstrap() {
 
   document.querySelectorAll(".preset-pill").forEach((p) => p.addEventListener("click", () => runTrap(p.dataset.trap)));
   document.getElementById("btn-analyze").addEventListener("click", runAnalyzeAll);
-  document.getElementById("ask-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    runAskQuestion();
-  });
   document.getElementById("btn-open-judge").addEventListener("click", () => {
     document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
     openDrawer("judge");

@@ -706,7 +706,7 @@ body.chat-open .float-legend { opacity: 0; pointer-events: none; }
   position: absolute;
   right: 72px;
   top: 62px;
-  bottom: 96px;
+  bottom: 24px;
   width: min(382px, calc(100vw - 100px));
   z-index: 30;
   background: #0a0a0c;
