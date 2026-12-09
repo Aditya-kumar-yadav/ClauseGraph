@@ -568,6 +568,7 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   transform-origin: 0 0;
   width: 3000px;
   height: 2000px;
+  will-change: transform;
 }
 
 .wires-svg {
@@ -1385,18 +1386,25 @@ body.chat-open .float-legend { opacity: 0; pointer-events: none; }
 }
 
 .prev-body {
-  max-height: 68vh;
+  max-height: 70vh;
   overflow-y: auto;
   background: #080809;
   border: 1px solid var(--node-border);
   border-radius: 10px;
   padding: 12px;
+  contain: content;
+}
+.prev-body.is-pdf-body {
+  padding: 0;
+  overflow: hidden;
+  max-height: none;
 }
 .prev-pdf {
+  display: block;
   width: 100%;
-  height: min(64vh, 540px);
+  height: min(72vh, 600px);
   border: none;
-  border-radius: 7px;
+  border-radius: 9px;
   background: #141418;
 }
 .prev-body img {
@@ -1581,13 +1589,13 @@ body.chat-open .float-legend { opacity: 0; pointer-events: none; }
 .bench-table th, .bench-table td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--divider); }
 
 body.modal-open { overflow: hidden; height: 100vh; }
+body.modal-open .wire-path { animation: none !important; }
 
 .modal {
   position: fixed;
   inset: 0;
   z-index: 80;
-  background: rgba(0, 0, 0, 0.88);
-  backdrop-filter: blur(10px);
+  background: rgba(3, 3, 5, 0.92);
   display: grid;
   place-items: center;
   padding: 20px;

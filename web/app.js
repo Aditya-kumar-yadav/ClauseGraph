@@ -1165,16 +1165,17 @@ function openPreviewModal() {
   document.getElementById("prev-title").textContent = uploadedAsset.name;
   document.getElementById("prev-meta").textContent = uploadedAsset.meta;
   const openTab = document.getElementById("btn-prev-open-tab");
-  const fileHref = uploadedAsset.objectUrl || uploadedAsset.serverUrl || "#";
+  const fileHref = uploadedAsset.serverUrl || uploadedAsset.objectUrl || "#";
   if (openTab) {
     openTab.href = fileHref;
     openTab.classList.toggle("hidden", fileHref === "#");
   }
   const body = document.getElementById("prev-body");
+  body.classList.toggle("is-pdf-body", Boolean(uploadedAsset.isPdf));
   if (uploadedAsset.isImage && (uploadedAsset.objectUrl || uploadedAsset.serverUrl)) {
     body.innerHTML = `<img src="${uploadedAsset.objectUrl || uploadedAsset.serverUrl}" alt="${esc(uploadedAsset.name)}" />`;
-  } else if (uploadedAsset.isPdf && (uploadedAsset.objectUrl || uploadedAsset.serverUrl)) {
-    body.innerHTML = `<iframe class="prev-pdf" src="${uploadedAsset.objectUrl || uploadedAsset.serverUrl}"></iframe>`;
+  } else if (uploadedAsset.isPdf && fileHref !== "#") {
+    body.innerHTML = `<iframe class="prev-pdf" src="${fileHref}#view=FitH"></iframe>`;
   } else {
     body.innerHTML = `<pre class="prev-text">${esc(uploadedAsset.previewText || "No text preview available.")}</pre>`;
   }
@@ -1184,6 +1185,8 @@ function openPreviewModal() {
 function closePreviewModal() {
   document.getElementById("preview-modal").classList.add("hidden");
   document.body.classList.remove("modal-open");
+  const body = document.getElementById("prev-body");
+  if (body) body.innerHTML = "";
 }
 
 function setModalOpen(isOpen, tab = "file") {
