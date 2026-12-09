@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
-DEFAULT_COVEXCODE_ENDPOINT = "https://llm.covexcode.com/event/v1"
+DEFAULT_COVEXCODE_ENDPOINT = "https://llm.covexcode.com/v1"
 DEFAULT_COVEXCODE_MODEL = "deepseek-v4-flash"
 
 

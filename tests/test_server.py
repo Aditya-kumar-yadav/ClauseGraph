@@ -68,13 +68,13 @@ def test_api_agent_zero_key_fallback(monkeypatch) -> None:
 def test_covexcode_llm_resolution_defaults(monkeypatch) -> None:
     monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
     monkeypatch.setenv("COVEXCODE_API_KEY", "bx-test-key")
-    monkeypatch.setenv("COVEXCODE_ENDPOINT", "https://llm.covexcode.com/event/v1")
+    monkeypatch.setenv("COVEXCODE_ENDPOINT", "https://llm.covexcode.com/v1")
     monkeypatch.setenv("COVEXCODE_MODEL", "deepseek-v4-flash")
     provider, key, model, base_url = resolve_llm_config()
     assert provider == "covexcode"
     assert key == "bx-test-key"
     assert model == "deepseek-v4-flash"
-    assert base_url == "https://llm.covexcode.com/event/v1"
+    assert base_url == "https://llm.covexcode.com/v1"
 
 
 def test_api_import_and_reset_policy() -> None:
