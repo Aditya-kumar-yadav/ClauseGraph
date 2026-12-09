@@ -233,7 +233,8 @@ body {
   background: #1a1a20;
 }
 
-.doc-dd-menu { position: relative; overflow: visible !important; }
+.mono-pill.dd-trigger { cursor: pointer; }
+.doc-dd-menu { overflow: visible; }
 .doc-hover-card {
   position: absolute;
   top: 0;
