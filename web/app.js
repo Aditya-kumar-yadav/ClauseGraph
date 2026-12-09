@@ -1069,7 +1069,7 @@ function showDocHoverCard(docId) {
   const denies = clauses.filter((c) => c.effect === "DENY").length;
   const allows = clauses.filter((c) => c.effect === "ALLOW").length;
   const reqs = clauses.length - denies - allows;
-  document.querySelectorAll(".doc-chip").forEach((c) => c.classList.toggle("active", c.dataset.docId === docId));
+  document.querySelectorAll(".doc-row-item, .doc-chip").forEach((c) => c.classList.toggle("active", c.dataset.docId === docId));
 
   const previewClauses = clauses.slice(0, 3).map((c) => buildDocClauseItem(c, true)).join("");
   const extraCount = Math.max(0, clauses.length - 3);
@@ -1096,27 +1096,74 @@ async function refreshGraphData() {
   const resp = await fetch("/api/graph");
   fullGraph = await resp.json();
   const docs = fullGraph.nodes.filter((n) => n.type === "Document");
-  document.getElementById("store-badge-text").textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules · policies.rl`;
+  document.getElementById("store-badge-text").innerHTML =
+    `<strong>${docs.length} docs</strong> <span class="pill-sep">·</span> ${fullGraph.stats.clauses} rules <span class="pill-sep">·</span> <span class="pill-file">policies.rl</span>`;
   const docsTabEl = document.getElementById("dtab-docs");
   if (docsTabEl) docsTabEl.innerHTML = "";
 
-  const listEl = document.getElementById("doc-list");
-  listEl.innerHTML = docs
-    .map((d) => `<button class="doc-chip" type="button" data-doc-id="${esc(d.id)}">${esc(d.file_name || d.id)}</button>`)
-    .join("");
-
-  listEl.querySelectorAll(".doc-chip").forEach((chip) => {
-    chip.addEventListener("mouseenter", () => showDocHoverCard(chip.dataset.docId));
-    chip.addEventListener("click", (e) => {
-      e.stopPropagation();
-      openDocumentModal(chip.dataset.docId);
+  const renderDocRows = (query = "") => {
+    const q = query.trim().toLowerCase();
+    const listEl = document.getElementById("doc-list");
+    const filtered = docs.filter((d) => {
+      if (!q) return true;
+      return `${d.label || ""} ${d.file_name || ""} ${d.domain || ""}`.toLowerCase().includes(q);
     });
-  });
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `<div class="mono-sm" style="padding:10px 8px">No matching policy files</div>`;
+      return;
+    }
+
+    listEl.innerHTML = filtered
+      .map((d) => {
+        const docClauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === d.id);
+        const hasDeny = docClauses.some((c) => c.effect === "DENY");
+        const hasOverride = fullGraph.edges.some((e) => e.type === "OVERRIDES" && docClauses.some((c) => c.id === e.source));
+        const dotColor = hasDeny ? "#c94a4a" : hasOverride ? "#b8933e" : "#3d9e6f";
+        return `<button class="doc-row-item" type="button" data-doc-id="${esc(d.id)}">
+          <span class="doc-row-left">
+            <span class="doc-color-dot" style="background:${dotColor}"></span>
+            <span class="doc-row-text">
+              <strong>${esc(d.label || d.file_name || d.id)}</strong>
+              <small>${esc(d.file_name || d.id)}</small>
+            </span>
+          </span>
+          <span class="doc-row-right">
+            <span class="doc-count-pill">${docClauses.length} rules</span>
+            <svg class="doc-row-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
+          </span>
+        </button>`;
+      })
+      .join("");
+
+    listEl.querySelectorAll(".doc-row-item").forEach((row) => {
+      row.addEventListener("mouseenter", () => showDocHoverCard(row.dataset.docId));
+      row.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDocumentModal(row.dataset.docId);
+      });
+    });
+  };
+
+  renderDocRows("");
+  const filterInput = document.getElementById("doc-filter-input");
+  if (filterInput) {
+    filterInput.onclick = (e) => e.stopPropagation();
+    filterInput.oninput = (e) => renderDocRows(e.target.value);
+  }
+  const addBtn = document.getElementById("btn-dd-upload");
+  if (addBtn) {
+    addBtn.onclick = (e) => {
+      e.stopPropagation();
+      document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+      setModalOpen(true, "file");
+    };
+  }
 
   const ddDocs = document.getElementById("dd-docs");
   ddDocs.addEventListener("mouseleave", () => {
     document.getElementById("doc-hover-card").classList.add("hidden");
-    document.querySelectorAll(".doc-chip").forEach((c) => c.classList.remove("active"));
+    document.querySelectorAll(".doc-row-item, .doc-chip").forEach((c) => c.classList.remove("active"));
   });
 }
 

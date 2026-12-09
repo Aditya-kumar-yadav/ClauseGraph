@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=14" />
+  <link rel="stylesheet" href="/static/styles.css?v=15" />
 </head>
 <body>
   <header class="topbar">
@@ -22,16 +22,21 @@
       <!-- LOADED DOCUMENTS DROPDOWN -->
       <div class="nav-dd" id="dd-docs">
         <button class="mono-pill dd-trigger" id="store-badge" type="button">
-          <span class="status-ring"></span>
+          <span class="status-dot"></span>
           <span id="store-badge-text">policies.rl</span>
           <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
-        <div class="dd-menu doc-dd-menu" style="width:270px">
-          <div class="dd-head-row">
-            <span class="dd-caption" style="padding:0">Loaded Policies</span>
-            <button id="btn-reset-samples" class="mini-btn" type="button" style="padding:2px 7px;font-size:10px">Reset</button>
+        <div class="dd-menu doc-dd-menu" style="width:304px">
+          <div class="doc-dd-search">
+            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="doc-filter-input" type="text" placeholder="Filter policies…" autocomplete="off" />
           </div>
-          <div id="doc-list" class="doc-chips"></div>
+          <div class="dd-caption" style="padding:6px 8px 4px 8px">Active Relate Store · data/policies.rl</div>
+          <div id="doc-list" class="doc-row-list"></div>
+          <div class="doc-dd-foot">
+            <button id="btn-dd-upload" class="dd-foot-btn" type="button">+ Add Policy</button>
+            <button id="btn-reset-samples" class="mini-btn" type="button" style="padding:3px 9px;font-size:10.5px">Reset</button>
+          </div>
           <div id="doc-hover-card" class="doc-hover-card hidden"></div>
         </div>
       </div>
@@ -311,6 +316,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=14"></script>
+  <script src="/static/app.js?v=15"></script>
 </body>
 </html>
