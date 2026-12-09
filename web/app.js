@@ -822,6 +822,7 @@ function switchModalTab(tab) {
   document.getElementById("mode-paste-btn").classList.toggle("active", tab === "paste");
   document.getElementById("pane-file").classList.toggle("hidden", tab !== "file");
   document.getElementById("pane-paste").classList.toggle("hidden", tab !== "paste");
+  document.getElementById("btn-modal-submit").classList.toggle("hidden", tab === "file");
   if (tab === "paste") {
     const area = document.getElementById("paste-text");
     if (!area.value.trim()) area.value = SAMPLE_PASTE_MD;
@@ -1269,9 +1270,12 @@ async function bootstrap() {
   const fi = document.getElementById("file-input");
   const setPickedFile = (file) => {
     if (!file) return;
+    modalTab = "file";
     pendingFile = file;
     document.getElementById("chosen-file-name").textContent = file.name;
     document.getElementById("modal-err").classList.add("hidden");
+    fi.value = "";
+    handleModalSubmit();
   };
   fi.addEventListener("change", (e) => setPickedFile(e.target.files[0]));
   dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
