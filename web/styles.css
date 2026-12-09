@@ -584,9 +584,12 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   stroke-width: 2;
   pointer-events: stroke;
   cursor: pointer;
-  transition: stroke-width 0.12s;
+  transition: stroke-width 0.12s, opacity 0.14s;
 }
-.wire-path:hover { stroke-width: 3.8; }
+.wire-path.wire-primary { opacity: 0.9; stroke-width: 2; }
+.wire-path.wire-dim { opacity: 0.14; stroke-width: 1.15; }
+.wire-path.wire-lit { opacity: 1; stroke-width: 2.8; }
+.wire-path:hover { stroke-width: 3.6; opacity: 1; }
 .wire-path.is-override {
   stroke-dasharray: 7 4;
   animation: dashFlow 1.2s linear infinite;
@@ -619,6 +622,21 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
 .node-card.selected { border-color: #ffffff; }
 .node-card.compact-card { width: 214px; }
 .node-card.verdict-card { width: 274px; }
+.node-card.cluster-card {
+  width: 232px;
+  background: #0a0a0c;
+  border: 1px dashed #3f3f4a;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.55);
+  cursor: pointer;
+}
+.node-card.cluster-card:hover {
+  border-color: #ffffff;
+  background: #121216;
+}
+.node-card.cluster-card .nc-head {
+  background: #111114;
+  border-bottom-style: dashed;
+}
 .node-card.tone-deny {
   background: #141011;
   border-color: #9e3b3e;

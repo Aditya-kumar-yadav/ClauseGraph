@@ -51,6 +51,8 @@ let currentState = {
 let cam = { x: 40, y: 80, scale: 1 };
 let graphNodes = [];
 let graphWires = [];
+let hoveredNodeId = null;
+let selectedNodeId = null;
 
 const NODE_ICONS = {
   trigger: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
@@ -110,7 +112,7 @@ function buildScenarioFlowGraph(res, cmp) {
 
   const facets = fullGraph.facets;
   const rawClauses = res.active_clauses || [];
-  const MAX_CANVAS_CLAUSES = 6;
+  const MAX_CANVAS_CLAUSES = 4;
   const ovSet = new Set();
   (res.override_chain || []).forEach((o) => {
     ovSet.add(o.from);
@@ -126,7 +128,8 @@ function buildScenarioFlowGraph(res, cmp) {
     return score(b) - score(a);
   });
   const activeClauses = prioritized.slice(0, MAX_CANVAS_CLAUSES);
-  const hiddenClauseCount = Math.max(0, rawClauses.length - activeClauses.length);
+  const overflowClauses = prioritized.slice(MAX_CANVAS_CLAUSES);
+  const hiddenClauseCount = overflowClauses.length;
   const shownIds = new Set(activeClauses.map((c) => c.id));
   const isDenied = res.verdict === "DENIED";
   const isConflict = res.verdict === "AMBIGUOUS_CONFLICT";
@@ -186,18 +189,21 @@ function buildScenarioFlowGraph(res, cmp) {
   const startClauseX = 335;
   const colStepX = 285;
 
+  let tier0BottomY = 165;
   sortedTiers.forEach((tier, colIdx) => {
     const list = byTier.get(tier);
-    const totalH = list.length * 140;
+    const totalH = list.length * 145;
     const baseY = Math.max(40, 210 - totalH / 2);
+    if (tier === 0) tier0BottomY = baseY + list.length * 168;
 
     list.forEach((c, rowIdx) => {
       const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
       const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
       const isCausalClause = isBlocked && (winningIds.has(c.id) || overrideFromIds.has(c.id));
+      const isPrimaryClause = winningIds.has(c.id) || ovSet.has(c.id) || rawClauses.length <= 4;
 
       const cardRows = [
-        { key: "Clause", value: c.title.slice(0, 18) + (c.title.length > 18 ? "…" : ""), valClass: "", inPort: `in-${c.id}`, portColor: isCausalClause ? "p-amber" : "p-blue" },
+        { key: "Rule", value: c.title.slice(0, 24) + (c.title.length > 24 ? "…" : ""), valClass: "", inPort: `in-${c.id}`, portColor: isCausalClause ? "p-amber" : "p-blue" },
         { key: "Source", value: `${c.file_name.replace(".md", "")}:${c.line_ref}`, valClass: "v-muted" },
         {
           key: "Effect",
@@ -235,7 +241,7 @@ function buildScenarioFlowGraph(res, cmp) {
         cardTone: isCausalClause ? "tone-cause" : "",
         clause: c,
         x: startClauseX + colIdx * colStepX,
-        y: baseY + rowIdx * 165,
+        y: baseY + rowIdx * 168,
         headerIcon: NODE_ICONS.clause,
         headerTitle: c.id,
         badge: c.effect,
@@ -248,6 +254,9 @@ function buildScenarioFlowGraph(res, cmp) {
         wires.push({
           from: "trig-out-action",
           to: `in-${c.id}`,
+          fromNode: "req-trigger",
+          toNode: c.id,
+          isPrimary: isPrimaryClause,
           label: "GOVERNS",
           color: WIRE_COLORS.TRIGGER,
           kind: "normal",
@@ -257,11 +266,56 @@ function buildScenarioFlowGraph(res, cmp) {
     });
   });
 
+  // Bundle >4 matching clauses into one clickable dashed summary cluster card
+  if (hiddenClauseCount > 0) {
+    const previewIds = overflowClauses.slice(0, 2).map((c) => c.id).join(", ");
+    nodes.push({
+      id: "cluster-overflow",
+      kind: "cluster",
+      clusterCard: true,
+      x: startClauseX,
+      y: tier0BottomY,
+      headerIcon: NODE_ICONS.clause,
+      headerTitle: `+${hiddenClauseCount} Other Clauses`,
+      badge: "CLUSTER",
+      badgeClass: "nb-doc",
+      rows: [
+        { key: "Includes", value: `${previewIds}…`, valClass: "v-muted", inPort: "in-overflow", outPort: "out-overflow", portColor: "p-blue" },
+        { key: "Action", value: "Click to inspect all →", valClass: "v-amber" },
+      ],
+    });
+    wires.push({
+      from: "trig-out-action",
+      to: "in-overflow",
+      fromNode: "req-trigger",
+      toNode: "cluster-overflow",
+      isPrimary: false,
+      label: "COLLAPSED",
+      color: WIRE_COLORS.TRIGGER,
+      kind: "normal",
+      reason: `${hiddenClauseCount} additional clauses summarized in Evidence & Quotes`,
+    });
+    wires.push({
+      from: "out-overflow",
+      to: "in-verdict",
+      fromNode: "cluster-overflow",
+      toNode: "out-verdict",
+      isPrimary: false,
+      label: "CLUSTER_SCOPE",
+      color: WIRE_COLORS.TRIGGER,
+      kind: "conflict",
+      reason: `Click +${hiddenClauseCount} Other Clauses card to view full list`,
+    });
+  }
+
   // Override wires between clauses
   (res.override_chain || []).forEach((ov) => {
     wires.push({
       from: `out-${ov.to}`,
       to: `in-${ov.from}`,
+      fromNode: ov.to,
+      toNode: ov.from,
+      isPrimary: true,
       label: "OVERRIDES",
       color: WIRE_COLORS.OVERRIDES,
       kind: "override",
@@ -269,15 +323,18 @@ function buildScenarioFlowGraph(res, cmp) {
     });
   });
 
-  // Conflict wires if surviving clauses disagree (capped cleanly to avoid wire clutter)
+  // Conflict wires if surviving clauses disagree (subtle by default, bright on hover/click)
   if (res.verdict === "AMBIGUOUS_CONFLICT" && (res.winning_clauses || []).length >= 2) {
     const denies = res.winning_clauses.filter((c) => c.effect === "DENY" && shownIds.has(c.id)).slice(0, 2);
     const allows = res.winning_clauses.filter((c) => c.effect !== "DENY" && shownIds.has(c.id)).slice(0, 2);
     denies.forEach((d) =>
-      allows.forEach((a) =>
+      allows.forEach((a, idx) =>
         wires.push({
           from: `out-${d.id}`,
           to: `in-${a.id}`,
+          fromNode: d.id,
+          toNode: a.id,
+          isPrimary: idx === 0,
           label: "CONFLICTS_WITH",
           color: WIRE_COLORS.CONFLICTS_WITH,
           kind: "conflict",
@@ -287,7 +344,7 @@ function buildScenarioFlowGraph(res, cmp) {
     );
   }
 
-  // Gather relevant conditions for interactive Toggle Cards (including trigger flags from inactive clauses if graph returned them)
+  // Gather relevant conditions partitioned into max-5-card columns
   const condSet = new Set(currentState.conditions);
   activeClauses.forEach((c) => {
     (c.requires || []).forEach((k) => condSet.add(k));
@@ -300,19 +357,23 @@ function buildScenarioFlowGraph(res, cmp) {
   });
   const relevantConds = Array.from(condSet);
   const condX = startClauseX + Math.max(1, sortedTiers.length) * colStepX + 10;
+  const condCols = Math.max(1, Math.ceil(relevantConds.length / 5));
 
   relevantConds.forEach((cond, idx) => {
+    const condCol = Math.floor(idx / 5);
+    const condRow = idx % 5;
     const isOn = currentState.conditions.has(cond);
     const isMissingCause = isBlocked && missingCondSet.has(cond);
     const isTriggerCause = isBlocked && triggerCauseConds.has(cond);
     const isCausalCond = isMissingCause || isTriggerCause;
+    const condNodeId = `cond-${cond}`;
     nodes.push({
-      id: `cond-${cond}`,
+      id: condNodeId,
       kind: "condition",
       compact: true,
       cardTone: isCausalCond ? "tone-cause" : "",
-      x: condX,
-      y: 55 + idx * 78,
+      x: condX + condCol * 235,
+      y: 55 + condRow * 84,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
       badge: isMissingCause ? "MISSING" : isTriggerCause ? "TRIGGER" : "",
@@ -335,6 +396,9 @@ function buildScenarioFlowGraph(res, cmp) {
       wires.push({
         from: `cout-${cond}`,
         to: "in-verdict",
+        fromNode: condNodeId,
+        toNode: "out-verdict",
+        isPrimary: true,
         label: "CAUSES_DENY",
         color: WIRE_COLORS.CAUSE,
         kind: "override",
@@ -342,12 +406,15 @@ function buildScenarioFlowGraph(res, cmp) {
       });
     }
 
-    // Connect clauses to condition toggle cards
+    // Connect displayed clauses to condition toggle cards
     activeClauses.forEach((c) => {
       if ((c.requires || []).includes(cond)) {
         wires.push({
           from: `req-${c.id}`,
           to: `cin-${cond}`,
+          fromNode: c.id,
+          toNode: condNodeId,
+          isPrimary: isMissingCause || winningIds.has(c.id),
           label: "REQUIRES",
           color: isMissingCause ? WIRE_COLORS.CAUSE : WIRE_COLORS.REQUIRES,
           kind: isMissingCause ? "override" : "normal",
@@ -358,6 +425,9 @@ function buildScenarioFlowGraph(res, cmp) {
         wires.push({
           from: `unl-${c.id}`,
           to: `cin-${cond}`,
+          fromNode: c.id,
+          toNode: condNodeId,
+          isPrimary: isMissingCause || winningIds.has(c.id),
           label: "UNLESS",
           color: isMissingCause ? WIRE_COLORS.CAUSE : WIRE_COLORS.UNLESS,
           kind: isMissingCause ? "override" : "normal",
@@ -367,8 +437,8 @@ function buildScenarioFlowGraph(res, cmp) {
     });
   });
 
-  // Final Outcome Verdict Card on far right
-  const verdictX = condX + (relevantConds.length > 0 ? 255 : 10);
+  // Final Outcome Verdict Card on far right (Column 4)
+  const verdictX = condX + (relevantConds.length > 0 ? condCols * 245 : 10);
   const vCls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
   const vCol = res.verdict === "ALLOWED" ? "v-green" : res.verdict === "DENIED" ? "v-red" : "v-amber";
   const vTone = isDenied ? "tone-deny" : isConflict ? "tone-cause" : res.verdict === "ALLOWED" ? "tone-allow" : "";
@@ -411,10 +481,13 @@ function buildScenarioFlowGraph(res, cmp) {
   // Connect displayed winning clause(s) -> verdict card
   (res.winning_clauses || [])
     .filter((w) => shownIds.has(w.id))
-    .forEach((w) => {
+    .forEach((w, idx) => {
       wires.push({
         from: `out-${w.id}`,
         to: "in-verdict",
+        fromNode: w.id,
+        toNode: "out-verdict",
+        isPrimary: idx === 0 || !isConflict || winningIds.has(w.id) && res.winning_clauses.length <= 2,
         label: "RESOLVES",
         color: res.verdict === "ALLOWED" ? WIRE_COLORS.VERDICT_ALLOW : res.verdict === "DENIED" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_CONFLICT,
         kind: res.verdict === "AMBIGUOUS_CONFLICT" ? "conflict" : "normal",
@@ -425,13 +498,32 @@ function buildScenarioFlowGraph(res, cmp) {
   return { nodes, wires };
 }
 
+function wireClassFor(w) {
+  const base = `wire-path ${w.kind === "override" ? "is-override" : w.kind === "conflict" ? "is-conflict" : ""}`;
+  const focusId = hoveredNodeId || selectedNodeId;
+  if (focusId) {
+    const isConnected = w.fromNode === focusId || w.toNode === focusId;
+    return `${base} ${isConnected ? "wire-lit" : "wire-dim"}`;
+  }
+  return `${base} ${w.isPrimary === false ? "wire-dim" : "wire-primary"}`;
+}
+
+function updateWireHighlight() {
+  document.querySelectorAll("#wires-svg .wire-path").forEach((path, idx) => {
+    const w = graphWires[idx];
+    if (w) path.setAttribute("class", wireClassFor(w));
+  });
+}
+
 function renderNodesAndWires() {
   const layer = document.getElementById("nodes-layer");
   layer.innerHTML = "";
+  hoveredNodeId = null;
+  selectedNodeId = null;
 
   graphNodes.forEach((n) => {
     const card = document.createElement("div");
-    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""} ${n.cardTone || ""}`;
+    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""} ${n.clusterCard ? "cluster-card" : ""} ${n.cardTone || ""}`;
     card.dataset.nodeId = n.id;
     card.style.left = `${n.x}px`;
     card.style.top = `${n.y}px`;
@@ -480,14 +572,32 @@ function renderNodesAndWires() {
       });
     });
 
-    // Click clause card header to open full verbatim quote in drawer
-    if (n.clause) {
-      card.querySelector(".nc-head").addEventListener("dblclick", () => inspectClauseInDrawer(n.clause));
+    // Highlight connected wires on hover (BartBrood dynamic highlight)
+    card.addEventListener("mouseenter", () => {
+      hoveredNodeId = n.id;
+      updateWireHighlight();
+    });
+    card.addEventListener("mouseleave", () => {
+      hoveredNodeId = null;
+      updateWireHighlight();
+    });
+
+    if (n.clusterCard) {
+      card.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openDrawer("inspect");
+      });
+    } else {
       card.addEventListener("click", (e) => {
         if (e.target.closest(".nc-select, .sw-pill")) return;
+        selectedNodeId = n.id;
         document.querySelectorAll(".node-card").forEach((c) => c.classList.remove("selected"));
         card.classList.add("selected");
+        updateWireHighlight();
       });
+      if (n.clause) {
+        card.querySelector(".nc-head").addEventListener("dblclick", () => inspectClauseInDrawer(n.clause));
+      }
     }
 
     // Drag individual node cards
@@ -547,7 +657,7 @@ function drawWires() {
     const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
     path.setAttribute("d", d);
     path.setAttribute("stroke", w.color || "#60a5fa");
-    path.setAttribute("class", `wire-path ${w.kind === "override" ? "is-override" : w.kind === "conflict" ? "is-conflict" : ""}`);
+    path.setAttribute("class", wireClassFor(w));
 
     path.addEventListener("mouseenter", (e) => {
       tip.innerHTML = `<strong>${esc(w.label)}</strong><br><span style="color:#9ca3b5">${esc(w.reason || "")}</span>`;
@@ -616,7 +726,7 @@ function updateSidePanels(res, cmp = null) {
 
   const rawSummary = String(res.summary || "");
   const shortSummary = rawSummary.length > 180 ? rawSummary.slice(0, 177) + "…" : rawSummary;
-  const extraCount = Math.max(0, (res.active_clauses || []).length - 6);
+  const extraCount = Math.max(0, (res.active_clauses || []).length - 4);
   const extraPill = extraCount > 0 ? `<span class="nc-badge nb-cause">+${extraCount} more clauses</span>` : "";
 
   fv.innerHTML = `
@@ -1214,6 +1324,11 @@ function setupPanZoom() {
   const vp = document.getElementById("canvas-viewport");
   vp.addEventListener("mousedown", (e) => {
     if (e.target.closest(".node-card, .float-verdict, .float-controls, .float-legend")) return;
+    if (selectedNodeId) {
+      selectedNodeId = null;
+      document.querySelectorAll(".node-card").forEach((c) => c.classList.remove("selected"));
+      updateWireHighlight();
+    }
     vp.classList.add("panning");
     const sx = e.clientX - cam.x;
     const sy = e.clientY - cam.y;
