@@ -712,31 +712,65 @@ function updateSidePanels(res, cmp = null) {
   const fv = document.getElementById("floating-verdict");
   fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict");
   fv.classList.add(res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict");
-  const cls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
   const rgCol = res.verdict === "ALLOWED" ? "#63c795" : res.verdict === "DENIED" ? "#e06c75" : "#d8b15a";
+
+  const statusMeta =
+    res.verdict === "ALLOWED"
+      ? {
+          title: "Permitted · All Checks Passed",
+          icon: `<svg class="fv-icon" viewBox="0 0 24 24" fill="none" stroke="#63c795" stroke-width="2.2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>`,
+        }
+      : res.verdict === "DENIED"
+      ? {
+          title: "Blocked · Action Denied",
+          icon: `<svg class="fv-icon" viewBox="0 0 24 24" fill="none" stroke="#e06c75" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>`,
+        }
+      : {
+          title: "Cross-Document Conflict",
+          icon: `<svg class="fv-icon" viewBox="0 0 24 24" fill="none" stroke="#d8b15a" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`,
+        };
 
   let cmpLine = "";
   if (cmp) {
     const top = cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
+    const vecCol = cmp.agreement ? "#63c795" : "#e06c75";
     cmpLine = `<div class="fv-cmp">
-      <span>Vector RAG: <strong style="color:#a1a1aa">${esc(cmp.vector_baseline.naive_verdict)}</strong> ${top ? `(${esc(top.id)})` : ""}</span>
-      <span>Relate Graph: <strong style="color:${rgCol}">${esc(res.verdict)}</strong> (${res.override_chain.length} hops)</span>
+      <span>Vector RAG: <strong style="color:${vecCol}">${esc(cmp.vector_baseline.naive_verdict)}</strong> ${top ? `(${esc(top.id)})` : ""}</span>
+      <span>Relate Graph: <strong style="color:${rgCol}">${esc(res.verdict)}</strong> · ${res.override_chain.length} hops</span>
     </div>`;
   }
 
   const rawSummary = String(res.summary || "");
   const shortSummary = rawSummary.length > 180 ? rawSummary.slice(0, 177) + "…" : rawSummary;
+  const winChips = (res.winning_clauses || [])
+    .slice(0, 4)
+    .map((c) => `<span class="fv-chip is-rule">${esc(c.id)}</span>`)
+    .join("");
+  const missingChips = (res.missing_conditions || [])
+    .slice(0, 3)
+    .map((m) => `<span class="fv-chip is-warn">Missing: ${esc(m)}</span>`)
+    .join("");
   const extraCount = Math.max(0, (res.active_clauses || []).length - 4);
-  const extraPill = extraCount > 0 ? `<span class="nc-badge nb-cause">+${extraCount} more clauses</span>` : "";
+  const extraChip = extraCount > 0 ? `<span class="fv-chip is-warn">+${extraCount} more clauses</span>` : "";
+  const okChip =
+    res.verdict === "ALLOWED" && !(res.missing_conditions || []).length
+      ? `<span class="fv-chip is-ok">Safeguards satisfied</span>`
+      : "";
 
   fv.innerHTML = `
     <div class="fv-top">
-      <span class="fv-pill ${cls}">${esc(res.verdict)}</span>
-      <span class="mono-sm">${res.latency_ms} ms</span>
-      ${extraPill}
-      <button id="btn-verdict-quotes" class="mini-btn" type="button" style="margin-left:auto;padding:2px 8px;font-size:10.5px">Evidence &amp; Quotes →</button>
+      <div class="fv-status">
+        ${statusMeta.icon}
+        <span class="fv-heading">${esc(statusMeta.title)}</span>
+      </div>
+      <span class="fv-ms">${res.latency_ms} ms</span>
+      <button id="btn-verdict-quotes" class="fv-ev-btn" type="button">Evidence →</button>
     </div>
-    <div style="font-size:12px;font-weight:500">${esc(shortSummary)}</div>
+    <div class="fv-summary">${esc(shortSummary)}</div>
+    <div class="fv-tags">
+      <span class="fv-chip">${esc(res.actor)} → ${esc(res.action)}</span>
+      ${winChips}${missingChips}${okChip}${extraChip}
+    </div>
     ${cmpLine}
   `;
   const evBtn = document.getElementById("btn-verdict-quotes");
