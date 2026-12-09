@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any
 
@@ -11,53 +10,6 @@ from clausegraph.baseline_vector import vector_search_clauses
 from clausegraph.db import DEFAULT_DB_PATH
 from clausegraph.graph_engine import evaluate_scenario, get_graph_overview
 from clausegraph.llm_client import call_chat_completion, extract_json_block, resolve_llm_config
-
-_GREETING_RE = re.compile(
-    r"^(?:hi+|hlo+|helo+|hello+|hey+|hola|yo|sup|namaste|good\s+(?:morning|afternoon|evening)|"
-    r"how\s+are\s+you|thanks?|thank\s+you|ok(?:ay)?|who\s+are\s+you|help|what\s+can\s+you\s+do|"
-    r"what\s+do\s+you\s+do)[\s!?.]*$",
-    re.IGNORECASE,
-)
-
-
-def _conversational_reply(question: str, overview: dict[str, Any], *, is_greeting: bool) -> dict[str, Any]:
-    docs = [n for n in overview.get("nodes", []) if n.get("type") == "Document"]
-    doc_names = [str(d.get("file_name") or d.get("label") or d.get("id")) for d in docs[:4]]
-    clauses = int(overview.get("stats", {}).get("clauses", 0))
-    doc_list_txt = ", ".join(doc_names) if doc_names else "your Relate store"
-
-    if is_greeting:
-        answer = (
-            f"Hi! I'm the ClauseGraph Solver. I currently have {len(docs)} documents "
-            f"and {clauses} compiled policy rules loaded ({doc_list_txt}). "
-            "Ask me any permission check, conflict audit, or question about an uploaded PDF."
-        )
-    else:
-        answer = (
-            f"I couldn't match \"{question.strip()}\" to a specific actor, action, or rule in {doc_list_txt}. "
-            "Try asking about an actor (Contractor, Vendor, Employee), an action (export PII, access prod DB, use LLM), "
-            "or a requirement from an uploaded file."
-        )
-    return {
-        "mode": "conversational" if is_greeting else "clarification",
-        "provider": "relate",
-        "model": None,
-        "question": question,
-        "inferred_scenario": None,
-        "answer": answer,
-        "resolution_steps": [],
-        "vector_matches": [],
-        "cited_clauses": [],
-        "quotes": [],
-        "citations_verified": True,
-        "quotes_verified": True,
-        "graph_result": None,
-        "suggestions": [
-            "Can a contractor export EU customer PII with manager approval?",
-            "Can a SOC2 vendor keep persistent production DB credentials?",
-            "Can an engineer run a local LLM?",
-        ],
-    }
 
 
 def _infer_scenario_without_key(
@@ -231,6 +183,42 @@ def _synthesize_grounded_answer(
     return " ".join(p for p in parts if p).strip()
 
 
+def _no_match_payload(
+    question: str,
+    provider: str,
+    model: str | None,
+    overview: dict[str, Any],
+    error: Exception | None = None,
+) -> dict[str, Any]:
+    docs = [str(n.get("file_name") or n.get("id")) for n in overview.get("nodes", []) if n.get("type") == "Document"]
+    if error is not None:
+        msg = (
+            f"Configured LLM ({provider}"
+            f"{f' / {model}' if model else ''}) is unreachable ({type(error).__name__}), "
+            f"and no policy actor/action matched \"{question.strip()}\"."
+        )
+    else:
+        msg = (
+            f"No policy rule matched \"{question.strip()}\" across {', '.join(docs[:4]) or 'the loaded store'}. "
+            "Add an API key (Covexcode, OpenAI, Gemini, or Anthropic) for open-ended chat, or ask about a loaded policy rule."
+        )
+    return {
+        "mode": "llm_unavailable" if error else "no_policy_match",
+        "provider": provider,
+        "model": model,
+        "question": question,
+        "inferred_scenario": None,
+        "answer": msg,
+        "resolution_steps": [],
+        "vector_matches": [],
+        "cited_clauses": [],
+        "quotes": [],
+        "citations_verified": True,
+        "quotes_verified": True,
+        "graph_result": None,
+    }
+
+
 def ask_policy_agent(
     question: str,
     provider: str | None = None,
@@ -238,24 +226,24 @@ def ask_policy_agent(
     model: str | None = None,
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
-    """Answer a natural-language policy question using Relate graph ground truth + optional BYO LLM."""
+    """Answer any user message via LLM + Relate graph grounding, with deterministic policy fallback."""
     overview = get_graph_overview(db_path)
     facets = overview["facets"]
-    clauses_by_id = {
-        n["id"]: n for n in overview["nodes"] if n["type"] == "Clause"
-    }
+    clauses_by_id = {n["id"]: n for n in overview["nodes"] if n["type"] == "Clause"}
+    docs_summary = [
+        {"file": n.get("file_name"), "title": n.get("label")}
+        for n in overview.get("nodes", [])
+        if n.get("type") == "Document"
+    ]
 
     q_clean = question.strip()
-    if not q_clean or _GREETING_RE.match(q_clean):
-        return _conversational_reply(question, overview, is_greeting=True)
-
     has_signal = _has_policy_signal(q_clean, facets, clauses_by_id)
     chosen_provider, resolved_key, chosen_model, base_url = resolve_llm_config(provider, api_key, model)
     vector_hits = vector_search_clauses(question, top_k=5, db_path=db_path)
 
     if not resolved_key:
         if not has_signal:
-            return _conversational_reply(question, overview, is_greeting=False)
+            return _no_match_payload(question, chosen_provider, None, overview)
         matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
             question, facets, overview=overview, vector_hits=vector_hits
         )
@@ -281,35 +269,63 @@ def ask_policy_agent(
             "note": "Zero-key hybrid Vector + Relate Cypher solver mapped your question deterministically.",
         }
 
-    try:
-        # Step 1: Ask the LLM to map the question to exact graph facets.
-        parse_prompt = (
-            f"Map the user's policy question to exact graph entities.\n"
-            f"Available Actors: {facets['actors']}\n"
-            f"Available Actions: {facets['actions']}\n"
-            f"Available Conditions: {facets['conditions']}\n\n"
-            f"Question: {question}\n\n"
-            'Return ONLY JSON: {"actor": "<exact actor>", "action": "<exact action>", "conditions": ["<exact conditions>"]}'
+    def _caller(prompt_text: str, sys_prompt: str) -> str:
+        return call_chat_completion(
+            prompt_text,
+            provider=chosen_provider,
+            api_key=resolved_key,
+            model=chosen_model,
+            base_url=base_url,
+            system_prompt=sys_prompt,
+            timeout=5.0,
         )
 
-        def _caller(prompt_text: str) -> str:
-            return call_chat_completion(
-                prompt_text,
-                provider=chosen_provider,
-                api_key=resolved_key,
-                model=chosen_model,
-                base_url=base_url,
-                timeout=4.5,
-            )
+    try:
+        top_vec = [
+            {"id": h["id"], "file": h.get("file_name"), "effect": h.get("effect"), "text": h.get("text", "")[:220]}
+            for h in vector_hits.get("top_hits", [])[:4]
+        ]
+        route_prompt = (
+            f"Loaded documents ({overview['stats'].get('clauses', 0)} rules): {json.dumps(docs_summary)}\n"
+            f"Graph Actors: {facets['actors']}\n"
+            f"Graph Actions: {facets['actions']}\n"
+            f"Graph Conditions: {facets['conditions']}\n"
+            f"Top vector snippets: {json.dumps(top_vec)}\n\n"
+            f"User message: {question}\n\n"
+            "Decide intent:\n"
+            '- If conversational/general chat OR answerable without running a specific (actor, action) permission check, '
+            'return JSON: {"intent": "chat", "answer": "<helpful, concise response grounded in loaded docs when relevant>"}\n'
+            '- If it asks about a policy/permission/conflict/safeguard, return JSON: '
+            '{"intent": "policy", "actor": "<exact actor>", "action": "<exact action>", "conditions": ["<exact conditions>"]}'
+        )
 
-        parsed = extract_json_block(_caller(parse_prompt))
-        actor = parsed.get("actor", facets["actors"][0])
-        action = parsed.get("action", facets["actions"][0])
+        parsed = extract_json_block(
+            _caller(route_prompt, "You are ClauseGraph AI, an intelligent legal & security policy assistant. Return valid JSON only.")
+        )
+
+        if parsed.get("intent") == "chat" or (parsed.get("answer") and not parsed.get("actor")):
+            return {
+                "mode": "byo_key_agent",
+                "provider": chosen_provider,
+                "model": chosen_model,
+                "question": question,
+                "inferred_scenario": None,
+                "answer": str(parsed.get("answer") or "").strip(),
+                "resolution_steps": [],
+                "vector_matches": [],
+                "cited_clauses": [],
+                "quotes": [],
+                "citations_verified": True,
+                "quotes_verified": True,
+                "graph_result": None,
+            }
+
+        actor = parsed.get("actor") if parsed.get("actor") in facets["actors"] else facets["actors"][0]
+        action = parsed.get("action") if parsed.get("action") in facets["actions"] else facets["actions"][0]
         conditions = [c for c in parsed.get("conditions", []) if c in facets["conditions"]]
 
         graph_res = evaluate_scenario(actor, action, conditions, db_path=db_path)
 
-        # Step 2: Ask the LLM to synthesize a grounded explanation using ONLY the Relate graph output.
         evidence_bundle = {
             "verdict": graph_res["verdict"],
             "summary": graph_res["summary"],
@@ -326,21 +342,20 @@ def ask_policy_agent(
                 }
                 for c in graph_res["active_clauses"]
             ],
-            "vector_top_hits": [
-                {"id": h["id"], "score": round(h["score"], 3), "effect": h["effect"]}
-                for h in vector_hits["top_hits"][:3]
-            ],
+            "vector_top_hits": top_vec[:3],
         }
 
         synth_prompt = (
             f"Question: {question}\n\n"
             f"Relate Graph Verdict & Evidence:\n{json.dumps(evidence_bundle, indent=2)}\n\n"
-            "Explain the verdict concisely in 2-3 sentences. You MUST only cite clause IDs from the evidence "
-            "and include at least one exact verbatim substring quote from a clause's `text` field.\n"
+            "Explain the verdict clearly and concisely in 2-3 sentences. Cite only clause IDs from the evidence "
+            "and include at least one verbatim quote from a clause's `text` field.\n"
             'Return ONLY JSON: {"answer": "...", "cited_clauses": ["..."], "quotes": ["..."]}'
         )
 
-        synth = extract_json_block(_caller(synth_prompt))
+        synth = extract_json_block(
+            _caller(synth_prompt, "You are a strict compliance auditor. Return valid JSON only.")
+        )
         cited = synth.get("cited_clauses", [])
         quotes = synth.get("quotes", [])
 
@@ -365,7 +380,7 @@ def ask_policy_agent(
         }
     except Exception as exc:
         if not has_signal:
-            return _conversational_reply(question, overview, is_greeting=False)
+            return _no_match_payload(question, chosen_provider, chosen_model, overview, error=exc)
         matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
             question, facets, overview=overview, vector_hits=vector_hits
         )

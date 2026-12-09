@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=31" />
+  <link rel="stylesheet" href="/static/styles.css?v=32" />
 </head>
 <body>
   <header class="topbar">
@@ -176,6 +176,9 @@
               </div>
             </div>
             <div class="solver-head-actions">
+              <button id="btn-chat-key" class="cap-icon-btn" type="button" title="Configure BYO LLM key &amp; model">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+              </button>
               <button id="btn-chat-clear" class="cap-icon-btn" type="button" title="Reset conversation">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
               </button>
@@ -183,6 +186,18 @@
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
             </div>
+          </div>
+
+          <div id="solver-key-bar" class="solver-key-bar hidden">
+            <select id="llm-provider-sel" aria-label="LLM Provider">
+              <option value="">Auto (.env)</option>
+              <option value="covexcode">Covexcode</option>
+              <option value="openai">OpenAI</option>
+              <option value="gemini">Gemini</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+            <input id="llm-model-in" type="text" placeholder="Model (e.g. deepseek-v4-flash)" autocomplete="off" />
+            <input id="llm-key-in" type="password" placeholder="Paste API key (session only)..." autocomplete="off" />
           </div>
 
           <div id="chat-messages" class="chat-messages">
@@ -403,6 +418,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=32"></script>
 </body>
 </html>

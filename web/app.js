@@ -1030,10 +1030,13 @@ async function runAskQuestion(overrideQuestion = null) {
   box.scrollTop = box.scrollHeight;
 
   try {
+    const provider = (document.getElementById("llm-provider-sel")?.value || "").trim() || null;
+    const model = (document.getElementById("llm-model-in")?.value || "").trim() || null;
+    const api_key = (document.getElementById("llm-key-in")?.value || "").trim() || null;
     const resp = await fetch("/api/agent-ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({ question, provider, model, api_key }),
     });
     const data = await resp.json();
     typingDiv.remove();
@@ -1671,6 +1674,11 @@ async function bootstrap() {
     e.preventDefault();
     const val = document.getElementById("chat-inline-input").value;
     runAskQuestion(val);
+  });
+  document.getElementById("btn-chat-key").addEventListener("click", () => {
+    const bar = document.getElementById("solver-key-bar");
+    const closed = bar.classList.toggle("hidden");
+    document.getElementById("btn-chat-key").classList.toggle("active", !closed);
   });
   document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
   document.getElementById("btn-chat-clear").addEventListener("click", () => {

@@ -794,6 +794,35 @@ body.chat-open .edge-dock {
   gap: 4px;
 }
 
+.solver-key-bar {
+  display: grid;
+  grid-template-columns: 108px 1fr;
+  gap: 6px;
+  padding: 10px 14px;
+  background: #101217;
+  border-bottom: 1px solid #20232b;
+  flex-shrink: 0;
+}
+.solver-key-bar.hidden { display: none; }
+.solver-key-bar select,
+.solver-key-bar input {
+  background: #0a0b0e;
+  border: 1px solid #262933;
+  border-radius: 8px;
+  color: #f4f4f5;
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 6px 8px;
+  outline: none;
+}
+.solver-key-bar input[type="password"] {
+  grid-column: 1 / -1;
+}
+.solver-key-bar select:focus,
+.solver-key-bar input:focus {
+  border-color: #6b7280;
+}
+
 /* Monochrome glowing 3D orb avatar */
 .solver-orb {
   width: 28px;

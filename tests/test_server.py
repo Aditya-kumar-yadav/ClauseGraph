@@ -65,13 +65,30 @@ def test_api_agent_zero_key_fallback(monkeypatch) -> None:
     assert body["quotes_verified"] is True
 
 
-def test_api_agent_greeting_does_not_hallucinate_conflict() -> None:
+def test_api_agent_unmatched_without_key_does_not_fake_conflict(monkeypatch) -> None:
+    for var in ("CLAUSEGRAPH_LLM_PROVIDER", "COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
     r = client.post("/api/agent-ask", json={"question": "hlo"})
     assert r.status_code == 200
     body = r.json()
-    assert body["mode"] == "conversational"
+    assert body["mode"] == "no_policy_match"
     assert body["graph_result"] is None
-    assert "ClauseGraph Solver" in body["answer"]
+
+
+def test_api_agent_llm_handles_chat_without_hardcoding(monkeypatch) -> None:
+    monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
+    monkeypatch.setenv("COVEXCODE_API_KEY", "bx-test-key")
+    monkeypatch.setattr(
+        "clausegraph.agent.call_chat_completion",
+        lambda *args, **kwargs: '{"intent": "chat", "answer": "Hey! DeepSeek is connected to ClauseGraph."}',
+    )
+    r = client.post("/api/agent-ask", json={"question": "hlo"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mode"] == "byo_key_agent"
+    assert body["model"] == "deepseek-v4-flash"
+    assert body["graph_result"] is None
+    assert body["answer"] == "Hey! DeepSeek is connected to ClauseGraph."
 
 
 def test_covexcode_llm_resolution_defaults(monkeypatch) -> None:
