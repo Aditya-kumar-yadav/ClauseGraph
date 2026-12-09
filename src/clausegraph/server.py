@@ -22,6 +22,7 @@ from clausegraph.graph_engine import (
     scan_conflicts_and_cycles,
 )
 from clausegraph.ingest import CUSTOM_PACKS_DIR, DEFAULT_PACKS_DIR, build_store, load_policy_packs
+from clausegraph.llm_client import resolve_llm_config
 
 load_dotenv()
 
@@ -70,7 +71,15 @@ def index() -> str:
 
 @app.get("/api/health")
 def health() -> dict[str, Any]:
-    return {"status": "ok", "db_exists": DEFAULT_DB_PATH.exists(), "db_path": str(DEFAULT_DB_PATH)}
+    llm_provider, llm_key, llm_model, _ = resolve_llm_config()
+    return {
+        "status": "ok",
+        "db_exists": DEFAULT_DB_PATH.exists(),
+        "db_path": str(DEFAULT_DB_PATH),
+        "llm_provider": llm_provider,
+        "llm_model": llm_model,
+        "llm_configured": bool(llm_key),
+    }
 
 
 @app.get("/api/graph")

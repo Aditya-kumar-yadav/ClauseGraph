@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Iterable
 
 from clausegraph.db import DEFAULT_DB_PATH, open_writable_db
+from clausegraph.llm_client import call_chat_completion, call_vision_transcription, extract_json_block, resolve_llm_config
 
 DEFAULT_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "sample_packs"
 CUSTOM_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "custom_packs"
@@ -516,6 +517,9 @@ def parse_freeform_document(
             )
         )
 
+    if not clauses:
+        clauses = _extract_clauses_with_llm_fallback(raw_text, file_name=file_name, page_num=page_num)
+
     return DocumentSpec(
         id=doc_id,
         title=Path(file_name).stem.replace("_", " ").replace("-", " "),
@@ -527,69 +531,58 @@ def parse_freeform_document(
     )
 
 
-def _extract_image_text_with_byo_key(raw_bytes: bytes, file_name: str) -> str:
-    """Extract policy text from an uploaded image using an optional BYO OpenAI or Gemini key."""
-    import base64
-    import os
-    import urllib.request
-
-    suffix = Path(file_name).suffix.lower().lstrip(".")
-    mime = "image/jpeg" if suffix in ("jpg", "jpeg") else f"image/{suffix or 'png'}"
-    b64 = base64.b64encode(raw_bytes).decode("ascii")
-
-    openai_key = (os.getenv("OPENAI_API_KEY") or "").strip()
-    gemini_key = (os.getenv("GEMINI_API_KEY") or "").strip()
-
-    if openai_key:
-        endpoint = (os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-        model = (os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
-        payload = {
-            "model": model,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": "Transcribe all policy/contract clauses verbatim as plain text."},
-                        {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                    ],
-                }
-            ],
-        }
-        req = urllib.request.Request(
-            endpoint,
-            method="POST",
-            headers={"Authorization": f"Bearer {openai_key}", "Content-Type": "application/json"},
-            data=json.dumps(payload).encode("utf-8"),
-        )
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            return json.loads(resp.read().decode("utf-8"))["choices"][0]["message"]["content"]
-
-    if gemini_key:
-        model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={gemini_key}"
-        payload = {
-            "contents": [
-                {
-                    "parts": [
-                        {"text": "Transcribe all policy/contract clauses verbatim as plain text."},
-                        {"inline_data": {"mime_type": mime, "data": b64}},
-                    ]
-                }
-            ]
-        }
-        req = urllib.request.Request(
-            url,
-            method="POST",
-            headers={"Content-Type": "application/json"},
-            data=json.dumps(payload).encode("utf-8"),
-        )
-        with urllib.request.urlopen(req, timeout=45) as resp:
-            return json.loads(resp.read().decode("utf-8"))["candidates"][0]["content"]["parts"][0]["text"]
-
-    raise ValueError(
-        "Image text extraction requires OPENAI_API_KEY or GEMINI_API_KEY in .env; "
-        "PDF, MD, TXT, and JSON files work 100% offline."
+def _extract_clauses_with_llm_fallback(
+    raw_text: str,
+    file_name: str,
+    page_num: int | None = None,
+) -> list[ClauseSpec]:
+    """Use configured Covexcode/OpenAI/Gemini/Anthropic LLM if deterministic rules find no clauses."""
+    _, key, _, _ = resolve_llm_config()
+    if not key or not raw_text.strip():
+        return []
+    snippet = raw_text.strip()[:5000]
+    prompt = (
+        f"Extract up to 8 enforceable policy or contract clauses from `{file_name}`.\n"
+        'Return ONLY JSON: {"clauses": [{"id": "POL-1", "title": "...", "text": "...", '
+        '"effect": "ALLOW|DENY|REQUIRE", "actors": ["..."], "actions": ["..."], "requires": ["..."]}]}\n\n'
+        f"Document excerpt:\n{snippet}"
     )
+    try:
+        parsed = extract_json_block(call_chat_completion(prompt, timeout=4.0))
+        items = parsed.get("clauses") or []
+    except Exception:
+        return []
+
+    out: list[ClauseSpec] = []
+    for idx, item in enumerate(items[:8], start=1):
+        text = str(item.get("text") or "").strip()
+        if not text:
+            continue
+        effect = str(item.get("effect") or "REQUIRE").upper()
+        if effect not in ("ALLOW", "DENY", "REQUIRE"):
+            effect = "REQUIRE"
+        out.append(
+            ClauseSpec(
+                id=str(item.get("id") or f"LLM-{idx}"),
+                title=str(item.get("title") or f"Extracted Clause {idx}"),
+                text=text,
+                section=f"Page {page_num}" if page_num else "LLM Extracted",
+                file_name=file_name,
+                start_line=idx,
+                end_line=idx,
+                effect=effect,
+                priority=60 if effect == "DENY" else 40,
+                actors=[str(a) for a in (item.get("actors") or []) if a],
+                actions=[str(a) for a in (item.get("actions") or []) if a],
+                requires=[str(c) for c in (item.get("requires") or []) if c],
+            )
+        )
+    return out
+
+
+def _extract_image_text_with_byo_key(raw_bytes: bytes, file_name: str) -> str:
+    """Extract policy text from an uploaded image using configured Covexcode/OpenAI/Gemini key."""
+    return call_vision_transcription(raw_bytes, file_name)
 
 
 def parse_uploaded_bytes(raw_bytes: bytes, file_name: str) -> DocumentSpec:

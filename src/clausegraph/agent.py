@@ -3,103 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
-import re
-import urllib.request
 from pathlib import Path
 from typing import Any
 
 from clausegraph.baseline_vector import vector_search_clauses
 from clausegraph.db import DEFAULT_DB_PATH
 from clausegraph.graph_engine import evaluate_scenario, get_graph_overview
-
-
-def _extract_json_block(text: str) -> dict[str, Any]:
-    match = re.search(r"\{.*\}", text, re.S)
-    if not match:
-        raise ValueError(f"Model response did not contain valid JSON: {text[:240]}")
-    return json.loads(match.group(0))
-
-
-def _call_openai(prompt: str, api_key: str, model: str, base_url: str | None = None) -> str:
-    payload = {
-        "model": model,
-        "temperature": 0.1,
-        "messages": [
-            {"role": "system", "content": "You are a strict compliance auditor. Return valid JSON only."},
-            {"role": "user", "content": prompt},
-        ],
-    }
-    endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-    req = urllib.request.Request(
-        endpoint,
-        method="POST",
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-        data=json.dumps(payload).encode("utf-8"),
-    )
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    return body["choices"][0]["message"]["content"]
-
-
-def _call_anthropic(prompt: str, api_key: str, model: str) -> str:
-    payload = {
-        "model": model,
-        "max_tokens": 1200,
-        "messages": [{"role": "user", "content": prompt}],
-    }
-    req = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages",
-        method="POST",
-        headers={
-            "x-api-key": api_key,
-            "anthropic-version": "2023-06-01",
-            "content-type": "application/json",
-        },
-        data=json.dumps(payload).encode("utf-8"),
-    )
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    return next(b["text"] for b in body.get("content", []) if b.get("type") == "text")
-
-
-def _call_gemini(prompt: str, api_key: str, model: str) -> str:
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.1},
-    }
-    req = urllib.request.Request(
-        url,
-        method="POST",
-        headers={"Content-Type": "application/json"},
-        data=json.dumps(payload).encode("utf-8"),
-    )
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
-    return body["candidates"][0]["content"]["parts"][0]["text"]
-
-
-def _resolve_provider_key(
-    provider: str | None,
-    api_key: str | None,
-    model: str | None,
-) -> tuple[str, str, str, str | None]:
-    chosen = (provider or os.getenv("CLAUSEGRAPH_LLM_PROVIDER") or "openai").strip().lower()
-    if chosen in ("openai", "openai_compatible", "custom"):
-        key = (api_key or os.getenv("OPENAI_API_KEY") or "").strip()
-        mdl = (model or os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
-        base_url = (os.getenv("OPENAI_BASE_URL") or "").strip() or None
-        return "openai", key, mdl, base_url
-    if chosen == "gemini":
-        key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
-        mdl = (model or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
-        return chosen, key, mdl, None
-    if chosen == "anthropic":
-        key = (api_key or os.getenv("ANTHROPIC_API_KEY") or "").strip()
-        mdl = (model or os.getenv("ANTHROPIC_MODEL") or "claude-3-5-sonnet-latest").strip()
-        return chosen, key, mdl, None
-    raise ValueError(f"Unsupported provider '{chosen}'. Use openai, gemini, or anthropic.")
+from clausegraph.llm_client import call_chat_completion, extract_json_block, resolve_llm_config
 
 
 def _infer_scenario_without_key(
@@ -267,7 +177,7 @@ def ask_policy_agent(
         n["id"]: n for n in overview["nodes"] if n["type"] == "Clause"
     }
 
-    chosen_provider, resolved_key, chosen_model, base_url = _resolve_provider_key(provider, api_key, model)
+    chosen_provider, resolved_key, chosen_model, base_url = resolve_llm_config(provider, api_key, model)
     vector_hits = vector_search_clauses(question, top_k=5, db_path=db_path)
 
     if not resolved_key:
@@ -307,13 +217,17 @@ def ask_policy_agent(
             'Return ONLY JSON: {"actor": "<exact actor>", "action": "<exact action>", "conditions": ["<exact conditions>"]}'
         )
 
-        caller = {
-            "openai": lambda p, k, m: _call_openai(p, k, m, base_url=base_url),
-            "gemini": _call_gemini,
-            "anthropic": _call_anthropic,
-        }[chosen_provider]
+        def _caller(prompt_text: str) -> str:
+            return call_chat_completion(
+                prompt_text,
+                provider=chosen_provider,
+                api_key=resolved_key,
+                model=chosen_model,
+                base_url=base_url,
+                timeout=4.5,
+            )
 
-        parsed = _extract_json_block(caller(parse_prompt, resolved_key, chosen_model))
+        parsed = extract_json_block(_caller(parse_prompt))
         actor = parsed.get("actor", facets["actors"][0])
         action = parsed.get("action", facets["actions"][0])
         conditions = [c for c in parsed.get("conditions", []) if c in facets["conditions"]]
@@ -351,7 +265,7 @@ def ask_policy_agent(
             'Return ONLY JSON: {"answer": "...", "cited_clauses": ["..."], "quotes": ["..."]}'
         )
 
-        synth = _extract_json_block(caller(synth_prompt, resolved_key, chosen_model))
+        synth = extract_json_block(_caller(synth_prompt))
         cited = synth.get("cited_clauses", [])
         quotes = synth.get("quotes", [])
 
