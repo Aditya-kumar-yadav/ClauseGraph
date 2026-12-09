@@ -68,6 +68,9 @@ function applyTransform() {
 }
 
 function openDrawer(tabName) {
+  if (tabName === "docs" && !document.getElementById("dtab-docs").innerHTML.trim()) {
+    renderDocumentModalContent();
+  }
   document.body.classList.add("modal-open");
   document.getElementById("drawer").classList.remove("hidden");
   document.querySelectorAll(".d-tab").forEach((t) => t.classList.toggle("active", t.dataset.dtab === tabName));
@@ -981,6 +984,83 @@ async function loadBenchmark() {
   `;
 }
 
+function buildDocClauseItem(c, compact = false) {
+  const actorEdge = fullGraph.edges.find((e) => e.source === c.id && e.type === "APPLIES_TO");
+  const actionEdge = fullGraph.edges.find((e) => e.source === c.id && e.type === "GOVERNS");
+  const conds = fullGraph.edges
+    .filter((e) => e.source === c.id && (e.type === "REQUIRES" || e.type === "TRIGGERED_BY"))
+    .map((e) => e.target)
+    .join(",");
+  const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
+
+  return `<button class="${compact ? "dh-clause" : "doc-rule-card"}" type="button"
+    data-actor="${esc(actorEdge ? actorEdge.target : fullGraph.facets.actors[0])}"
+    data-action="${esc(actionEdge ? actionEdge.target : fullGraph.facets.actions[0])}"
+    data-conds="${esc(conds)}">
+    <div class="dh-clause-top">
+      <span style="display:inline-flex;align-items:center;gap:6px">
+        <strong>${esc(c.id)}</strong>
+        <span class="nc-badge ${bCls}">${esc(c.effect)}</span>
+      </span>
+      <span class="mono-sm">${esc(c.line_ref)}</span>
+    </div>
+    ${compact ? "" : `<div style="margin-top:5px;font-weight:600;font-size:12px">${esc(c.title || c.id)}</div>`}
+    <div class="${compact ? "dh-clause-quote" : "ev-quote"}" style="${compact ? "" : "margin-top:4px"}">${esc(c.text)}</div>
+  </button>`;
+}
+
+function bindClauseTraceButtons(container) {
+  container.querySelectorAll("[data-actor]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      currentState.actor = btn.dataset.actor;
+      currentState.action = btn.dataset.action;
+      currentState.conditions = new Set((btn.dataset.conds || "").split(",").filter(Boolean));
+      document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+      document.getElementById("doc-hover-card").classList.add("hidden");
+      closeDrawer();
+      await evaluateCurrentState();
+    });
+  });
+}
+
+function renderDocumentModalContent(docId) {
+  if (!fullGraph) return;
+  const docs = fullGraph.nodes.filter((n) => n.type === "Document");
+  const selectedId = docId || (docs[0] && docs[0].id);
+  const doc = docs.find((d) => d.id === selectedId) || docs[0];
+  if (!doc) return;
+
+  const clauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === doc.id);
+  const box = document.getElementById("dtab-docs");
+  const pills = docs
+    .map((d) => `<button class="doc-chip ${d.id === doc.id ? "active" : ""}" type="button" data-modal-doc="${esc(d.id)}">${esc(d.file_name || d.id)}</button>`)
+    .join("");
+
+  box.innerHTML = `
+    <div class="doc-modal-bar">${pills}</div>
+    <div class="cp-card" style="margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+      <div>
+        <strong style="font-family:var(--display);font-size:14px">${esc(doc.label)}</strong>
+        <div class="mono-sm">${esc(doc.file_name)} · ${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")}</div>
+      </div>
+      <span class="nc-badge nb-doc">${clauses.length} compiled rules</span>
+    </div>
+    <div class="cp-grid">${clauses.map((c) => buildDocClauseItem(c, false)).join("")}</div>
+  `;
+
+  box.querySelectorAll("[data-modal-doc]").forEach((b) => {
+    b.addEventListener("click", () => renderDocumentModalContent(b.dataset.modalDoc));
+  });
+  bindClauseTraceButtons(box);
+}
+
+function openDocumentModal(docId) {
+  renderDocumentModalContent(docId);
+  document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
+  document.getElementById("doc-hover-card").classList.add("hidden");
+  openDrawer("docs");
+}
+
 function showDocHoverCard(docId) {
   if (!fullGraph) return;
   const card = document.getElementById("doc-hover-card");
@@ -988,46 +1068,30 @@ function showDocHoverCard(docId) {
   if (!doc) return;
 
   const clauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === docId);
+  const denies = clauses.filter((c) => c.effect === "DENY").length;
+  const allows = clauses.filter((c) => c.effect === "ALLOW").length;
+  const reqs = clauses.length - denies - allows;
   document.querySelectorAll(".doc-chip").forEach((c) => c.classList.toggle("active", c.dataset.docId === docId));
 
-  let rows = "";
-  clauses.forEach((c) => {
-    const actorEdge = fullGraph.edges.find((e) => e.source === c.id && e.type === "APPLIES_TO");
-    const actionEdge = fullGraph.edges.find((e) => e.source === c.id && e.type === "GOVERNS");
-    const conds = fullGraph.edges
-      .filter((e) => e.source === c.id && (e.type === "REQUIRES" || e.type === "TRIGGERED_BY"))
-      .map((e) => e.target)
-      .join(",");
-
-    rows += `<button class="dh-clause" type="button"
-      data-actor="${esc(actorEdge ? actorEdge.target : fullGraph.facets.actors[0])}"
-      data-action="${esc(actionEdge ? actionEdge.target : fullGraph.facets.actions[0])}"
-      data-conds="${esc(conds)}">
-      <div class="dh-clause-top">
-        <strong>${esc(c.id)} · ${esc(c.effect)}</strong>
-        <span class="mono-sm">${esc(c.line_ref)}</span>
-      </div>
-      <div class="dh-clause-quote">${esc(c.text)}</div>
-    </button>`;
-  });
+  const previewClauses = clauses.slice(0, 3).map((c) => buildDocClauseItem(c, true)).join("");
+  const extraCount = Math.max(0, clauses.length - 3);
 
   card.innerHTML = `
     <div class="dh-title">${esc(doc.label)}</div>
-    <div class="dh-meta">${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")} · ${clauses.length} clauses (click any to trace)</div>
-    <div class="dh-clauses">${rows}</div>
+    <div class="dh-meta">${esc(doc.domain || "Policy")} · v${esc(doc.version || "1.0")} · ${clauses.length} rules</div>
+    <div class="dh-stats">
+      ${denies ? `<span class="nc-badge nb-deny">${denies} DENY</span>` : ""}
+      ${allows ? `<span class="nc-badge nb-allow">${allows} ALLOW</span>` : ""}
+      ${reqs ? `<span class="nc-badge nb-req">${reqs} REQUIRE</span>` : ""}
+    </div>
+    <div class="dh-clauses">${previewClauses}</div>
+    <div class="dh-foot">
+      <span>${extraCount ? `+${extraCount} more rules` : "All rules shown"}</span>
+      <span style="color:#a1a1aa">Click pill to open all →</span>
+    </div>
   `;
   card.classList.remove("hidden");
-
-  card.querySelectorAll(".dh-clause").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      currentState.actor = btn.dataset.actor;
-      currentState.action = btn.dataset.action;
-      currentState.conditions = new Set((btn.dataset.conds || "").split(",").filter(Boolean));
-      document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
-      card.classList.add("hidden");
-      await evaluateCurrentState();
-    });
-  });
+  bindClauseTraceButtons(card);
 }
 
 async function refreshGraphData() {
@@ -1035,6 +1099,8 @@ async function refreshGraphData() {
   fullGraph = await resp.json();
   const docs = fullGraph.nodes.filter((n) => n.type === "Document");
   document.getElementById("store-badge-text").textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules · policies.rl`;
+  const docsTabEl = document.getElementById("dtab-docs");
+  if (docsTabEl) docsTabEl.innerHTML = "";
 
   const listEl = document.getElementById("doc-list");
   listEl.innerHTML = docs
@@ -1045,7 +1111,7 @@ async function refreshGraphData() {
     chip.addEventListener("mouseenter", () => showDocHoverCard(chip.dataset.docId));
     chip.addEventListener("click", (e) => {
       e.stopPropagation();
-      showDocHoverCard(chip.dataset.docId);
+      openDocumentModal(chip.dataset.docId);
     });
   });
 

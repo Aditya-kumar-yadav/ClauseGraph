@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=11" />
+  <link rel="stylesheet" href="/static/styles.css?v=12" />
 </head>
 <body>
   <header class="topbar">
@@ -192,9 +192,10 @@
         <div class="drawer-tabs">
           <button class="d-tab active" data-dtab="inspect">Evidence</button>
           <button class="d-tab" data-dtab="audit">All Clashes</button>
+          <button class="d-tab" data-dtab="docs">Docs &amp; Rules</button>
           <button class="d-tab" data-dtab="judge">Judge Proof</button>
         </div>
-        <span class="mono-sm">Click any clash or loop to trace it on the graph</span>
+        <span class="mono-sm">Click any rule, clash, or loop to trace it on the graph</span>
       </div>
 
       <div class="cp-body">
@@ -204,6 +205,7 @@
           </div>
         </div>
         <div id="dtab-audit" class="d-pane"></div>
+        <div id="dtab-docs" class="d-pane"></div>
         <div id="dtab-judge" class="d-pane">
           <div class="judge-grid">
             <div id="benchmark-box" class="cp-card"></div>
@@ -327,6 +329,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=11"></script>
+  <script src="/static/app.js?v=12"></script>
 </body>
 </html>
