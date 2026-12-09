@@ -27,15 +27,16 @@ const TRAPS = {
 
 const WIRE_COLORS = {
   TRIGGER: "#71717a",
-  OVERRIDES: "#ffffff",
-  CONFLICTS_WITH: "#d4d4d8",
-  REQUIRES: "#a1a1aa",
-  TRIGGERED_BY: "#a1a1aa",
+  OVERRIDES: "#eab308",
+  CONFLICTS_WITH: "#ef4444",
+  REQUIRES: "#71717a",
+  TRIGGERED_BY: "#eab308",
   UNLESS: "#a1a1aa",
-  EXEMPTS: "#d4d4d8",
-  VERDICT_ALLOW: "#ffffff",
-  VERDICT_DENY: "#ffffff",
-  VERDICT_CONFLICT: "#e4e4e7",
+  EXEMPTS: "#eab308",
+  CAUSE: "#eab308",
+  VERDICT_ALLOW: "#22c55e",
+  VERDICT_DENY: "#ef4444",
+  VERDICT_CONFLICT: "#eab308",
 };
 
 let fullGraph = null;
@@ -106,6 +107,18 @@ function buildScenarioFlowGraph(res, cmp) {
 
   const facets = fullGraph.facets;
   const activeClauses = res.active_clauses || [];
+  const isDenied = res.verdict === "DENIED";
+  const isConflict = res.verdict === "AMBIGUOUS_CONFLICT";
+  const isBlocked = isDenied || isConflict;
+  const winningIds = new Set((res.winning_clauses || []).map((c) => c.id));
+  const missingCondSet = new Set(res.missing_conditions || []);
+  const overrideFromIds = new Set((res.override_chain || []).map((o) => o.from));
+  const triggerCauseConds = new Set();
+  (res.winning_clauses || []).forEach((wc) => {
+    (wc.triggered_by || []).forEach((cond) => {
+      if (currentState.conditions.has(cond)) triggerCauseConds.add(cond);
+    });
+  });
 
   // Node 0: Trigger / Request Card
   nodes.push({
@@ -160,41 +173,45 @@ function buildScenarioFlowGraph(res, cmp) {
     list.forEach((c, rowIdx) => {
       const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
       const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
+      const isCausalClause = isBlocked && (winningIds.has(c.id) || overrideFromIds.has(c.id));
 
       const cardRows = [
-        { key: "Clause", value: c.title.slice(0, 18) + (c.title.length > 18 ? "…" : ""), valClass: "", inPort: `in-${c.id}`, portColor: "p-blue" },
+        { key: "Clause", value: c.title.slice(0, 18) + (c.title.length > 18 ? "…" : ""), valClass: "", inPort: `in-${c.id}`, portColor: isCausalClause ? "p-amber" : "p-blue" },
         { key: "Source", value: `${c.file_name.replace(".md", "")}:${c.line_ref}`, valClass: "v-muted" },
         {
           key: "Effect",
           value: c.effect,
           valClass: valCls,
           outPort: `out-${c.id}`,
-          portColor: c.effect === "DENY" ? "p-red" : c.effect === "ALLOW" ? "p-green" : "p-amber",
+          portColor: isCausalClause ? "p-amber" : (c.effect === "DENY" ? "p-red" : c.effect === "ALLOW" ? "p-green" : "p-amber"),
         },
       ];
 
       if ((c.requires || []).length > 0) {
+        const hasMissingReq = isBlocked && c.requires.some((req) => missingCondSet.has(req));
         cardRows.push({
           key: "Requires",
           value: c.requires.join(", "),
-          valClass: "v-blue",
+          valClass: hasMissingReq ? "v-amber" : "v-blue",
           outPort: `req-${c.id}`,
-          portColor: "p-blue",
+          portColor: hasMissingReq ? "p-amber" : "p-blue",
         });
       }
       if ((c.unless_conds || []).length > 0) {
+        const hasMissingUnl = isBlocked && c.unless_conds.some((unl) => missingCondSet.has(unl));
         cardRows.push({
           key: "Unless",
           value: c.unless_conds.join(", "),
-          valClass: "v-purple",
+          valClass: hasMissingUnl ? "v-amber" : "v-purple",
           outPort: `unl-${c.id}`,
-          portColor: "p-purple",
+          portColor: hasMissingUnl ? "p-amber" : "p-purple",
         });
       }
 
       nodes.push({
         id: c.id,
         kind: "clause",
+        cardTone: isCausalClause ? "tone-cause" : "",
         clause: c,
         x: startClauseX + colIdx * colStepX,
         y: baseY + rowIdx * 165,
@@ -265,26 +282,44 @@ function buildScenarioFlowGraph(res, cmp) {
 
   relevantConds.forEach((cond, idx) => {
     const isOn = currentState.conditions.has(cond);
+    const isMissingCause = isBlocked && missingCondSet.has(cond);
+    const isTriggerCause = isBlocked && triggerCauseConds.has(cond);
+    const isCausalCond = isMissingCause || isTriggerCause;
     nodes.push({
       id: `cond-${cond}`,
       kind: "condition",
       compact: true,
+      cardTone: isCausalCond ? "tone-cause" : "",
       x: condX,
       y: 55 + idx * 78,
       headerIcon: NODE_ICONS.condition,
       headerTitle: cond,
+      badge: isMissingCause ? "MISSING" : isTriggerCause ? "TRIGGER" : "",
+      badgeClass: isCausalCond ? "nb-cause" : "",
       rows: [
         {
           key: isOn ? "Active" : "Missing",
+          keyStyle: isCausalCond ? "color:#facc15;font-weight:600" : "",
           type: "toggle",
           condName: cond,
           isOn,
           inPort: `cin-${cond}`,
           outPort: `cout-${cond}`,
-          portColor: isOn ? "p-purple" : "p-blue",
+          portColor: isCausalCond ? "p-amber" : (isOn ? "p-green" : "p-blue"),
         },
       ],
     });
+
+    if (isMissingCause) {
+      wires.push({
+        from: `cout-${cond}`,
+        to: "in-verdict",
+        label: "CAUSES_DENY",
+        color: WIRE_COLORS.CAUSE,
+        kind: "override",
+        reason: `Missing ${cond} blocks permission → ${res.verdict}`,
+      });
+    }
 
     // Connect clauses to condition toggle cards
     activeClauses.forEach((c) => {
@@ -293,8 +328,8 @@ function buildScenarioFlowGraph(res, cmp) {
           from: `req-${c.id}`,
           to: `cin-${cond}`,
           label: "REQUIRES",
-          color: WIRE_COLORS.REQUIRES,
-          kind: "normal",
+          color: isMissingCause ? WIRE_COLORS.CAUSE : WIRE_COLORS.REQUIRES,
+          kind: isMissingCause ? "override" : "normal",
           reason: `${c.id} requires ${cond}`,
         });
       }
@@ -303,8 +338,8 @@ function buildScenarioFlowGraph(res, cmp) {
           from: `unl-${c.id}`,
           to: `cin-${cond}`,
           label: "UNLESS",
-          color: WIRE_COLORS.UNLESS,
-          kind: "normal",
+          color: isMissingCause ? WIRE_COLORS.CAUSE : WIRE_COLORS.UNLESS,
+          kind: isMissingCause ? "override" : "normal",
           reason: `${c.id} is lifted if ${cond} holds`,
         });
       }
@@ -315,10 +350,11 @@ function buildScenarioFlowGraph(res, cmp) {
   const verdictX = condX + (relevantConds.length > 0 ? 255 : 10);
   const vCls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
   const vCol = res.verdict === "ALLOWED" ? "v-green" : res.verdict === "DENIED" ? "v-red" : "v-amber";
+  const vTone = isDenied ? "tone-deny" : isConflict ? "tone-cause" : res.verdict === "ALLOWED" ? "tone-allow" : "";
   const vecTop = cmp && cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
 
   const verdictRows = [
-    { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: res.verdict === "ALLOWED" ? "p-green" : "p-red" },
+    { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: isDenied ? "p-red" : isConflict ? "p-amber" : "p-green" },
     { key: "Latency", value: `${res.latency_ms} ms`, valClass: "v-muted" },
   ];
   if (cmp) {
@@ -333,6 +369,7 @@ function buildScenarioFlowGraph(res, cmp) {
     id: "out-verdict",
     kind: "verdict",
     verdictCard: true,
+    cardTone: vTone,
     x: verdictX,
     y: 165,
     headerIcon: NODE_ICONS.verdict,
@@ -363,7 +400,7 @@ function renderNodesAndWires() {
 
   graphNodes.forEach((n) => {
     const card = document.createElement("div");
-    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""}`;
+    card.className = `node-card ${n.compact ? "compact-card" : ""} ${n.verdictCard ? "verdict-card" : ""} ${n.cardTone || ""}`;
     card.dataset.nodeId = n.id;
     card.style.left = `${n.x}px`;
     card.style.top = `${n.y}px`;
@@ -378,13 +415,14 @@ function renderNodesAndWires() {
       const inPort = r.inPort ? `<span class="port port-in ${r.portColor || ""}" data-port="${esc(r.inPort)}"></span>` : "";
       const outPort = r.outPort ? `<span class="port port-out ${r.portColor || ""}" data-port="${esc(r.outPort)}"></span>` : "";
 
+      const keyStyleAttr = r.keyStyle ? ` style="${r.keyStyle}"` : "";
       if (r.type === "select") {
         const opts = r.options.map((o) => `<option value="${esc(o)}" ${o === r.value ? "selected" : ""}>${esc(o)}</option>`).join("");
-        html += `<div class="nc-row">${inPort}<span class="nc-key">${esc(r.key)}</span><select class="nc-select" data-field="${esc(r.field)}">${opts}</select>${outPort}</div>`;
+        html += `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><select class="nc-select" data-field="${esc(r.field)}">${opts}</select>${outPort}</div>`;
       } else if (r.type === "toggle") {
-        html += `<div class="nc-row">${inPort}<span class="nc-key">${esc(r.key)}</span><span class="sw-pill ${r.isOn ? "on" : ""}" data-cond="${esc(r.condName)}"></span>${outPort}</div>`;
+        html += `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><span class="sw-pill ${r.isOn ? "on" : ""}" data-cond="${esc(r.condName)}"></span>${outPort}</div>`;
       } else {
-        html += `<div class="nc-row">${inPort}<span class="nc-key">${esc(r.key)}</span><span class="nc-val ${r.valClass || ""}">${esc(r.value)}</span>${outPort}</div>`;
+        html += `<div class="nc-row">${inPort}<span class="nc-key"${keyStyleAttr}>${esc(r.key)}</span><span class="nc-val ${r.valClass || ""}">${esc(r.value)}</span>${outPort}</div>`;
       }
     });
 
@@ -531,15 +569,17 @@ function clearCanvas() {
 function updateSidePanels(res, cmp = null) {
   document.getElementById("empty-canvas").classList.add("hidden");
   const fv = document.getElementById("floating-verdict");
-  fv.classList.remove("hidden");
+  fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict");
+  fv.classList.add(res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict");
   const cls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
+  const rgCol = res.verdict === "ALLOWED" ? "#4ade80" : res.verdict === "DENIED" ? "#f87171" : "#facc15";
 
   let cmpLine = "";
   if (cmp) {
     const top = cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
     cmpLine = `<div class="fv-cmp">
       <span>Vector RAG: <strong style="color:#a1a1aa">${esc(cmp.vector_baseline.naive_verdict)}</strong> ${top ? `(${esc(top.id)})` : ""}</span>
-      <span>Relate Graph: <strong style="color:#ffffff">${esc(res.verdict)}</strong> (${res.override_chain.length} hops)</span>
+      <span>Relate Graph: <strong style="color:${rgCol}">${esc(res.verdict)}</strong> (${res.override_chain.length} hops)</span>
     </div>`;
   }
 

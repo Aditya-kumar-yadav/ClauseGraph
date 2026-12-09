@@ -423,6 +423,39 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
 .node-card.selected { border-color: #ffffff; }
 .node-card.compact-card { width: 192px; }
 .node-card.verdict-card { width: 248px; }
+.node-card.tone-deny {
+  background: #170c0e;
+  border-color: rgba(239, 68, 68, 0.88);
+  box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.28), 0 16px 38px rgba(239, 68, 68, 0.22);
+}
+.node-card.tone-deny:hover { border-color: #ef4444; }
+.node-card.tone-deny .nc-head {
+  background: rgba(239, 68, 68, 0.16);
+  border-bottom-color: rgba(239, 68, 68, 0.3);
+}
+.node-card.tone-deny .nc-svg { color: #f87171; }
+
+.node-card.tone-cause {
+  background: #151209;
+  border-color: rgba(234, 179, 8, 0.82);
+  box-shadow: 0 0 0 1px rgba(234, 179, 8, 0.22), 0 14px 32px rgba(234, 179, 8, 0.15);
+}
+.node-card.tone-cause:hover { border-color: #facc15; }
+.node-card.tone-cause .nc-head {
+  background: rgba(234, 179, 8, 0.14);
+  border-bottom-color: rgba(234, 179, 8, 0.25);
+}
+.node-card.tone-cause .nc-svg { color: #facc15; }
+
+.node-card.tone-allow {
+  border-color: rgba(34, 197, 94, 0.65);
+  box-shadow: 0 0 0 1px rgba(34, 197, 94, 0.18), 0 14px 32px rgba(34, 197, 94, 0.12);
+}
+.node-card.tone-allow .nc-head {
+  background: rgba(34, 197, 94, 0.12);
+  border-bottom-color: rgba(34, 197, 94, 0.22);
+}
+.node-card.tone-allow .nc-svg { color: #4ade80; }
 
 .nc-head {
   display: flex;
@@ -449,9 +482,11 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   border-radius: 4px;
   flex-shrink: 0;
 }
-.nb-deny { background: #1f1f24; color: #ffffff; border: 1px solid #3f3f46; }
+.nb-deny { background: #dc2626; color: #ffffff; border: 1px solid #ef4444; }
 .nb-allow { background: #ffffff; color: #050506; }
-.nb-req { background: #27272d; color: #e4e4e7; border: 1px solid #3f3f46; }
+.verdict-card .nb-allow, .float-verdict .nb-allow { background: #16a34a; color: #ffffff; border: 1px solid #22c55e; }
+.nb-req { background: rgba(234, 179, 8, 0.18); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.55); }
+.nb-cause { background: rgba(234, 179, 8, 0.22); color: #fde047; border: 1px solid rgba(234, 179, 8, 0.6); }
 .nb-doc { background: #1c1c21; color: #d4d4d8; }
 
 .nc-rows { padding: 4px 0; }
@@ -473,9 +508,9 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nc-val.v-red { color: #ffffff; font-weight: 600; }
-.nc-val.v-green { color: #ffffff; font-weight: 600; }
-.nc-val.v-amber { color: #e4e4e7; font-weight: 600; }
+.nc-val.v-red { color: #f87171; font-weight: 700; }
+.nc-val.v-green { color: #4ade80; font-weight: 700; }
+.nc-val.v-amber { color: #facc15; font-weight: 700; }
 .nc-val.v-blue { color: #d4d4d8; }
 .nc-val.v-purple { color: #d4d4d8; }
 .nc-val.v-muted { color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
@@ -536,7 +571,10 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
 }
 .port-in { left: -4px; }
 .port-out { right: -4px; }
-.port.p-amber, .port.p-blue, .port.p-purple, .port.p-green, .port.p-red { background: #ffffff; }
+.port.p-red { background: #ef4444; }
+.port.p-amber, .port.p-purple { background: #eab308; }
+.port.p-green { background: #22c55e; }
+.port.p-blue { background: #e4e4e7; }
 
 /* FLOATING OVERLAYS & NOTHING-STYLE LOADER */
 .empty-canvas {
@@ -603,6 +641,16 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   padding: 10px 12px;
 }
 .float-verdict.hidden { display: none; }
+.float-verdict.is-deny {
+  border-color: rgba(239, 68, 68, 0.6);
+  box-shadow: 0 14px 36px rgba(239, 68, 68, 0.16);
+}
+.float-verdict.is-allow {
+  border-color: rgba(34, 197, 94, 0.5);
+}
+.float-verdict.is-conflict {
+  border-color: rgba(234, 179, 8, 0.55);
+}
 .fv-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
 .fv-pill {
   font-family: var(--mono);
@@ -838,9 +886,9 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   .float-legend { display: none; }
 }
 .w-line { display: inline-block; width: 16px; height: 2px; vertical-align: middle; margin-right: 6px; }
-.w-solid { background: #ffffff; }
-.w-dash { border-top: 2px dashed #ffffff; background: transparent; }
-.w-dots { border-top: 2px dotted #a1a1aa; background: transparent; }
+.w-solid { background: #a1a1aa; }
+.w-dash { border-top: 2px dashed #eab308; background: transparent; }
+.w-dots { border-top: 2px dotted #ef4444; background: transparent; }
 
 .wire-tip {
   position: fixed;
