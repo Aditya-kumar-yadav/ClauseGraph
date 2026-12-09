@@ -952,9 +952,10 @@ function toggleChatPanel(forceState = null) {
 
 function getSuggestedPrompts() {
   const prompts = [
-    { kind: "Rule Check", text: "Can a contractor export EU customer PII with manager approval?" },
-    { kind: "Conflict Audit", text: "Can a SOC2 vendor keep persistent production DB credentials?" },
-    { kind: "Missing Safeguard", text: "Can an engineer run a local LLM?" },
+    { kind: "Verdict Check", text: "Can a contractor export EU customer PII with manager approval?" },
+    { kind: "Override Trace", text: "Why was SEC-2.4 overridden?" },
+    { kind: "Conflict & Loop Audit", text: "Are there any conflicting SLA rules or loops?" },
+    { kind: "Blast Radius", text: "What breaks if GDPR-Art28 changes?" },
   ];
   if (fullGraph && fullGraph.nodes) {
     const uploadedDocs = fullGraph.nodes.filter((n) => n.type === "Document" && n.domain === "Uploaded Document");
@@ -1074,21 +1075,31 @@ function appendBotAnswerTurn(data) {
   const box = document.getElementById("chat-messages");
   if (!box) return;
   const res = data.graph_result || null;
+  const status = data.status || "";
+  const intent = data.intent || "";
+  const isRefused = status === "REFUSED_OUT_OF_SCOPE" || status === "NO_CLAUSE_FOUND";
   const hasVerdict = Boolean(res && res.verdict && res.verdict !== "NO_MATCH");
-  const toneCls = !hasVerdict
-    ? ""
-    : res.verdict === "ALLOWED"
-    ? "is-allow"
-    : res.verdict === "DENIED"
-    ? "is-deny"
-    : "is-conflict";
-  const labelText = !hasVerdict
-    ? "Assistant"
-    : res.verdict === "ALLOWED"
-    ? "Permitted ✓"
-    : res.verdict === "DENIED"
-    ? "Blocked ✕"
-    : "Cross-Doc Conflict ⚠";
+  const showMeta = isRefused || hasVerdict || intent === "scan_conflicts" || intent === "blast_radius" || intent === "trace_override";
+
+  let toneCls = "";
+  let labelText = "Relate Graph";
+  if (status === "REFUSED_OUT_OF_SCOPE") {
+    labelText = "Out of Scope · Blocked";
+  } else if (status === "NO_CLAUSE_FOUND") {
+    labelText = "No Matching Clause";
+  } else if (intent === "scan_conflicts") {
+    toneCls = "is-conflict";
+    labelText = "Conflict & Loop Audit";
+  } else if (intent === "blast_radius") {
+    toneCls = "is-allow";
+    labelText = "Control Blast Radius";
+  } else if (intent === "trace_override") {
+    toneCls = "is-conflict";
+    labelText = "Override Lineage";
+  } else if (hasVerdict) {
+    toneCls = res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict";
+    labelText = res.verdict === "ALLOWED" ? "Permitted ✓" : res.verdict === "DENIED" ? "Blocked ✕" : "Cross-Doc Conflict ⚠";
+  }
 
   const stepsHtml = (data.resolution_steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
   const proofList =
@@ -1128,10 +1139,10 @@ function appendBotAnswerTurn(data) {
             .join("")}
         </div>`
       : "";
-  const cypherHtml =
-    hasVerdict && res && res.cypher
-      ? `<details class="proof-cypher-details"><summary>View Relate Cypher Proof</summary><pre>${esc(res.cypher)}</pre></details>`
-      : "";
+  const cypherText = data.cypher || (res && res.cypher) || "";
+  const cypherHtml = cypherText
+    ? `<details class="proof-cypher-details"><summary>View Relate Cypher Proof</summary><pre>${esc(cypherText)}</pre></details>`
+    : "";
   const suggestionsHtml = (data.suggestions || [])
     .map((s) => `<button class="qp-chip chat-suggest-btn" type="button" data-q="${esc(s)}">${esc(s)}</button>`)
     .join("");
@@ -1142,6 +1153,7 @@ function appendBotAnswerTurn(data) {
           + Enable ${esc(missingList[0])} &amp; re-check →
         </button>`
       : "";
+  const latencyVal = (res && res.latency_ms != null) ? res.latency_ms : data.latency_ms;
 
   const botDiv = document.createElement("div");
   botDiv.className = "chat-msg";
@@ -1150,12 +1162,12 @@ function appendBotAnswerTurn(data) {
       <span class="solver-orb solver-orb-sm" aria-hidden="true"></span>
       <div class="chat-bot-content">
         ${
-          hasVerdict
+          showMeta
             ? `<div class="chat-bot-meta">
           <span class="chat-verdict-dot ${toneCls}">${esc(labelText)}</span>
-          ${data.citations_verified && data.quotes_verified ? `<span class="proof-verified-pill">✓ Verified</span>` : ""}
+          ${!isRefused && data.citations_verified && data.quotes_verified ? `<span class="proof-verified-pill">✓ Verified</span>` : ""}
           ${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}
-          <span class="fv-ms">${res.latency_ms ?? 0} ms</span>
+          ${latencyVal != null ? `<span class="fv-ms">${latencyVal} ms</span>` : ""}
         </div>`
             : ""
         }

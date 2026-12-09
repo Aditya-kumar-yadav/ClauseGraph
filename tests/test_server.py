@@ -68,14 +68,65 @@ def test_api_agent_zero_key_fallback(monkeypatch) -> None:
     assert "quote" in body["proof_rules"][0]
 
 
-def test_api_agent_unmatched_without_key_does_not_fake_conflict(monkeypatch) -> None:
+def test_api_agent_refuses_off_topic_with_zero_tokens(monkeypatch) -> None:
+    called = False
+
+    def _should_not_run(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("LLM must not be invoked on Layer-1 out-of-scope prompts")
+
+    monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
+    monkeypatch.setenv("COVEXCODE_API_KEY", "bx-test-key")
+    monkeypatch.setattr("clausegraph.agent.call_chat_completion", _should_not_run)
+
+    for bad_q in ("what is 2+2", "hlo", "tell me a joke"):
+        r = client.post("/api/agent-ask", json={"question": bad_q})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "REFUSED_OUT_OF_SCOPE"
+        assert body["graph_result"] is None
+        assert body["cypher"] is None
+        assert "Out of scope" in body["answer"]
+    assert called is False
+
+
+def test_api_agent_no_clause_found_for_unrelated_policy_topic(monkeypatch) -> None:
     for var in ("CLAUSEGRAPH_LLM_PROVIDER", "COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
         monkeypatch.delenv(var, raising=False)
-    r = client.post("/api/agent-ask", json={"question": "hlo"})
+    r = client.post("/api/agent-ask", json={"question": "What is the PTO vacation policy?"})
     assert r.status_code == 200
     body = r.json()
-    assert body["mode"] == "no_policy_match"
+    assert body["status"] == "NO_CLAUSE_FOUND"
     assert body["graph_result"] is None
+    assert "No clauses in the loaded policies.rl store govern" in body["answer"]
+
+
+def test_api_agent_multi_intent_routing(monkeypatch) -> None:
+    for var in ("CLAUSEGRAPH_LLM_PROVIDER", "COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    r_trace = client.post("/api/agent-ask", json={"question": "Why was SEC-2.4 overridden?"})
+    assert r_trace.status_code == 200
+    b_trace = r_trace.json()
+    assert b_trace["intent"] == "trace_override"
+    assert "PRIV-9.1" in b_trace["cited_clauses"]
+    assert "MATCH" in b_trace["cypher"]
+
+    r_scan = client.post("/api/agent-ask", json={"question": "Are there any conflicting SLA rules or loops?"})
+    assert r_scan.status_code == 200
+    b_scan = r_scan.json()
+    assert b_scan["intent"] == "scan_conflicts"
+    assert len(b_scan["proof_rules"]) >= 2
+    assert "MATCH" in b_scan["cypher"]
+
+    r_blast = client.post("/api/agent-ask", json={"question": "What breaks if GDPR-Art28 changes?"})
+    assert r_blast.status_code == 200
+    b_blast = r_blast.json()
+    assert b_blast["intent"] == "blast_radius"
+    assert "GDPR-Art28" in b_blast["answer"]
+    assert len(b_blast["proof_rules"]) >= 2
+    assert "MATCH" in b_blast["cypher"]
 
 
 def test_api_agent_active_scenario_followup_fixes_conflict(monkeypatch) -> None:
@@ -99,20 +150,23 @@ def test_api_agent_active_scenario_followup_fixes_conflict(monkeypatch) -> None:
     assert len(body["resolution_steps"]) >= 1
 
 
-def test_api_agent_llm_handles_chat_without_hardcoding(monkeypatch) -> None:
+def test_api_agent_llm_grounded_synthesis(monkeypatch) -> None:
     monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
     monkeypatch.setenv("COVEXCODE_API_KEY", "bx-test-key")
-    monkeypatch.setattr(
-        "clausegraph.agent.call_chat_completion",
-        lambda *args, **kwargs: '{"intent": "chat", "answer": "Hey! DeepSeek is connected to ClauseGraph."}',
-    )
-    r = client.post("/api/agent-ask", json={"question": "hlo"})
+    calls = iter([
+        '{"intent": "trace_override", "clause_id": "SEC-2.4"}',
+        '{"answer": "SEC-2.4 is overridden by PRIV-9.1 for EU data [SEC-2.4 | InfoSec_Policy.md].", "cited_clauses": ["SEC-2.4"], "quotes": []}',
+    ])
+    monkeypatch.setattr("clausegraph.agent.call_chat_completion", lambda *args, **kwargs: next(calls))
+    r = client.post("/api/agent-ask", json={"question": "Why was SEC-2.4 overridden?"})
     assert r.status_code == 200
     body = r.json()
+    assert body["status"] == "OK_GROUNDED_LLM"
     assert body["mode"] == "byo_key_agent"
+    assert body["intent"] == "trace_override"
     assert body["model"] == "deepseek-v4-flash"
-    assert body["graph_result"] is None
-    assert body["answer"] == "Hey! DeepSeek is connected to ClauseGraph."
+    assert body["citations_verified"] is True
+    assert "MATCH" in body["cypher"]
 
 
 def test_covexcode_llm_resolution_defaults(monkeypatch) -> None:
