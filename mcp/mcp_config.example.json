@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "clausegraph-relate": {
+      "command": "relate",
+      "args": [
+        "serve",
+        "--database",
+        ":memory:",
+        "--load",
+        "./data/policies.rl",
+        "--mcp",
+        "stdio",
+        "--read-only"
+      ]
+    }
+  }
+}
