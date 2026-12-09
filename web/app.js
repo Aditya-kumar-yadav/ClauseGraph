@@ -1059,7 +1059,7 @@ function openDocumentModal(docId) {
   openDrawer("docs");
 }
 
-function showDocHoverCard(docId) {
+function showDocHoverCard(docId, rowEl = null) {
   if (!fullGraph) return;
   const card = document.getElementById("doc-hover-card");
   const doc = fullGraph.nodes.find((n) => n.id === docId && n.type === "Document");
@@ -1085,10 +1085,18 @@ function showDocHoverCard(docId) {
     <div class="dh-clauses">${previewClauses}</div>
     <div class="dh-foot">
       <span>${extraCount ? `+${extraCount} more rules` : "All rules shown"}</span>
-      <span style="color:#a1a1aa">Click pill to open all →</span>
+      <span style="color:#a1a1aa">Click row to open all →</span>
     </div>
   `;
   card.classList.remove("hidden");
+  if (rowEl) {
+    const menu = document.querySelector(".doc-dd-menu");
+    const menuRect = menu ? menu.getBoundingClientRect() : { top: 56 };
+    const maxTop = Math.max(0, window.innerHeight - menuRect.top - card.offsetHeight - 16);
+    card.style.top = `${Math.min(rowEl.offsetTop, maxTop)}px`;
+  } else {
+    card.style.top = "0px";
+  }
   bindClauseTraceButtons(card);
 }
 
@@ -1137,7 +1145,7 @@ async function refreshGraphData() {
       .join("");
 
     listEl.querySelectorAll(".doc-row-item").forEach((row) => {
-      row.addEventListener("mouseenter", () => showDocHoverCard(row.dataset.docId));
+      row.addEventListener("mouseenter", () => showDocHoverCard(row.dataset.docId, row));
       row.addEventListener("click", (e) => {
         e.stopPropagation();
         openDocumentModal(row.dataset.docId);
