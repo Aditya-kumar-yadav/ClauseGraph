@@ -212,6 +212,35 @@ def test_api_upload_freeform_txt_and_reset() -> None:
     assert r_reset.json()["stats"]["clauses"] == 25
 
 
+def test_api_upload_image_offline_ocr_and_reset(monkeypatch) -> None:
+    import io
+    from PIL import Image, ImageDraw
+
+    for var in ("CLAUSEGRAPH_LLM_PROVIDER", "COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    img = Image.new("RGB", (900, 180), "white")
+    draw = ImageDraw.Draw(img)
+    draw.text((30, 60), "Contractors are strictly prohibited from exporting personal data without written CISO approval.", fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    try:
+        r_up = client.post(
+            "/api/upload-file",
+            files={"file": ("policy_shot.png", buf.getvalue(), "image/png")},
+            data={"include_samples": "true"},
+        )
+        assert r_up.status_code == 200
+        body = r_up.json()
+        assert body["clause_count"] >= 1
+        assert body["stats"]["clauses"] >= 26
+    finally:
+        r_reset = client.post("/api/reset-store")
+        assert r_reset.status_code == 200
+        assert r_reset.json()["stats"]["clauses"] == 25
+
+
 def test_api_live_markdown_clause_override_mutation() -> None:
     md = (
         "# Emergency Addendum\n"

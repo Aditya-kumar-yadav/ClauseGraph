@@ -196,6 +196,9 @@ async def api_upload_file(
     target = CUSTOM_PACKS_DIR / safe_name
     target.write_bytes(raw)
     try:
+        doc = load_policy_packs([target])[0]
+        if not doc.clauses:
+            raise ValueError(f"No readable policy clauses found inside '{safe_name}'.")
         if include_samples:
             stats = build_store(packs_dir=DEFAULT_PACKS_DIR, db_path=DEFAULT_DB_PATH, extra_dirs=[CUSTOM_PACKS_DIR])
         else:
@@ -204,7 +207,6 @@ async def api_upload_file(
         target.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail=f"Could not parse '{safe_name}': {exc}") from exc
     _BENCHMARK_CACHE = None
-    doc = load_policy_packs([target])[0]
     actionable = [c for c in doc.clauses if c.actors and c.actions]
     first_clause = next((c for c in actionable if c.requires or c.overrides), actionable[0] if actionable else None)
     focus = (

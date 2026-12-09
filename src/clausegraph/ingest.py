@@ -625,13 +625,13 @@ def load_policy_packs(
     packs_dir: Path | Iterable[Path] = DEFAULT_PACKS_DIR,
     extra_dirs: Iterable[Path] = (),
 ) -> list[DocumentSpec]:
-    """Load and parse `.md`, `.txt`, `.json`, and `.pdf` policy files."""
+    """Load and parse `.md`, `.txt`, `.json`, `.pdf`, and image policy files."""
     if isinstance(packs_dir, (str, Path)):
         dirs = [Path(packs_dir), *(Path(d) for d in extra_dirs)]
         paths: list[Path] = []
         for d in dirs:
             if d.exists():
-                for ext in ("*.md", "*.json", "*.txt", "*.pdf"):
+                for ext in ("*.md", "*.json", "*.txt", "*.pdf", "*.png", "*.jpg", "*.jpeg", "*.webp"):
                     paths.extend(sorted(d.glob(ext)))
     else:
         paths = list(packs_dir)

@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import io
 import json
 import os
 import re
+import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any
+
+_OCR_CACHE: dict[str, str] = {}
 
 DEFAULT_COVEXCODE_ENDPOINT = "https://llm.covexcode.com/v1"
 DEFAULT_COVEXCODE_MODEL = "deepseek-v4-flash"
@@ -149,56 +155,126 @@ def call_chat_completion(
     return call_anthropic(prompt, key, mdl, timeout=timeout)
 
 
-def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float = 15.0) -> str:
-    """Transcribe policy/contract image bytes using configured Covexcode, OpenAI, or Gemini key."""
+def _extract_text_windows_ocr(raw_bytes: bytes) -> str:
+    """Offline OCR fallback on Windows using built-in Windows.Media.Ocr via PowerShell."""
+    if os.name != "nt":
+        return ""
+    tmp_path: Path | None = None
+    try:
+        from PIL import Image
+
+        with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
+            tmp_path = Path(tf.name)
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        # Upscale small screenshots for cleaner OCR recognition
+        if img.width < 900:
+            scale = 2
+            img = img.resize((img.width * scale, img.height * scale))
+        img.save(tmp_path, format="PNG")
+
+        ps_script = (
+            "Add-Type -AssemblyName System.Runtime.WindowsRuntime; "
+            "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType=WindowsRuntime]; "
+            "$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType=WindowsRuntime]; "
+            "$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType=WindowsRuntime]; "
+            "function Await($t, $r) { "
+            "$m = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object { $_.Name -eq 'AsTask' -and $_.IsGenericMethod -and $_.GetParameters().Count -eq 1 })[0].MakeGenericMethod($r); "
+            "$tk = $m.Invoke($null, @($t)); $tk.Wait(); return $tk.Result }; "
+            f"$f = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync('{str(tmp_path).replace(chr(39), chr(39)*2)}')) ([Windows.Storage.StorageFile]); "
+            "$s = Await ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream]); "
+            "$d = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder]); "
+            "$b = Await ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap]); "
+            "$e = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages(); "
+            "if ($null -eq $e) { exit 0 }; "
+            "$r = Await ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult]); "
+            "$r.Lines | ForEach-Object { $_.Text }"
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            text=True,
+            timeout=12,
+            check=False,
+        )
+        return proc.stdout.strip() if proc.returncode == 0 else ""
+    except Exception:
+        return ""
+    finally:
+        if tmp_path is not None:
+            tmp_path.unlink(missing_ok=True)
+
+
+def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float = 4.5) -> str:
+    """Transcribe policy/contract image via Covexcode/OpenAI/Gemini with offline Windows OCR fallback."""
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    if digest in _OCR_CACHE:
+        return _OCR_CACHE[digest]
+
     suffix = Path(file_name).suffix.lower().lstrip(".")
     mime = "image/jpeg" if suffix in ("jpg", "jpeg") else f"image/{suffix or 'png'}"
     b64 = base64.b64encode(raw_bytes).decode("ascii")
 
     chosen, key, mdl, base_url = resolve_llm_config()
     if chosen in ("covexcode", "openai") and key:
-        endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-        body = _post_json(
-            endpoint,
-            headers={"Authorization": f"Bearer {key}"},
-            payload={
-                "model": mdl,
-                "messages": [
-                    {
-                        "role": "user",
-                        "content": [
-                            {"type": "text", "text": "Transcribe all policy/contract clauses verbatim as plain text."},
-                            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                        ],
-                    }
-                ],
-            },
-            timeout=timeout,
-        )
-        return body["choices"][0]["message"]["content"]
+        try:
+            endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
+            body = _post_json(
+                endpoint,
+                headers={"Authorization": f"Bearer {key}"},
+                payload={
+                    "model": mdl,
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": "Transcribe all policy/contract clauses verbatim as plain text."},
+                                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                            ],
+                        }
+                    ],
+                },
+                timeout=timeout,
+            )
+            txt = str(body["choices"][0]["message"]["content"] or "").strip()
+            if txt:
+                _OCR_CACHE[digest] = txt
+                return txt
+        except Exception:
+            pass
 
     gemini_key = key if chosen == "gemini" else (os.getenv("GEMINI_API_KEY") or "").strip()
     if gemini_key:
-        gem_model = mdl if chosen == "gemini" else (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent?key={gemini_key}"
-        body = _post_json(
-            url,
-            headers={},
-            payload={
-                "contents": [
-                    {
-                        "parts": [
-                            {"text": "Transcribe all policy/contract clauses verbatim as plain text."},
-                            {"inline_data": {"mime_type": mime, "data": b64}},
-                        ]
-                    }
-                ]
-            },
-            timeout=timeout,
-        )
-        return body["candidates"][0]["content"]["parts"][0]["text"]
+        try:
+            gem_model = mdl if chosen == "gemini" else (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{gem_model}:generateContent?key={gemini_key}"
+            body = _post_json(
+                url,
+                headers={},
+                payload={
+                    "contents": [
+                        {
+                            "parts": [
+                                {"text": "Transcribe all policy/contract clauses verbatim as plain text."},
+                                {"inline_data": {"mime_type": mime, "data": b64}},
+                            ]
+                        }
+                    ]
+                },
+                timeout=timeout,
+            )
+            txt = str(body["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
+            if txt:
+                _OCR_CACHE[digest] = txt
+                return txt
+        except Exception:
+            pass
+
+    local_txt = _extract_text_windows_ocr(raw_bytes)
+    if local_txt:
+        _OCR_CACHE[digest] = local_txt
+        return local_txt
 
     raise ValueError(
-        "Image text extraction requires COVEXCODE_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY in .env; "
-        "PDF, MD, TXT, and JSON files work 100% offline."
+        "Could not extract readable text from this image. "
+        "Upload a clearer screenshot/photo, or use PDF, MD, TXT, or JSON."
     )
