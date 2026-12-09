@@ -234,19 +234,27 @@ def _no_match_payload(
 ) -> dict[str, Any]:
     docs = [str(n.get("file_name") or n.get("id")) for n in overview.get("nodes", []) if n.get("type") == "Document"]
     if error is not None:
-        msg = (
-            f"The configured LLM service ({provider}"
-            f"{f' / {model}' if model else ''}) did not respond ({type(error).__name__}), "
-            f"and \"{question.strip()}\" did not reference a loaded rule. "
-            "Ask a specific policy or uploaded-document question to run Relate Cypher proof verification directly."
-        )
+        docs_count = len(docs)
+        clauses_count = int(overview.get("stats", {}).get("clauses", 0))
+        q_low = question.lower().strip()
+        if any(w in q_low for w in ("site", "clausegraph", "this app", "this tool", "what do", "how does", "help")):
+            msg = (
+                f"ClauseGraph is a multi-hop policy & contract contradiction debugger powered by Relate by Neo4j. "
+                f"Loaded right now: {docs_count} documents and {clauses_count} rules ({', '.join(docs[:4])}). "
+                "Ask a permission check, pick a scenario above, or ask \"how to fix this\" when viewing any conflict."
+            )
+        else:
+            msg = (
+                f"Ready across {docs_count} documents and {clauses_count} rules ({', '.join(docs[:4])}). "
+                "Ask a compliance check, a conflict question, or click one of the prompts below to trace Proof Rules."
+            )
     else:
         msg = (
             f"No policy rule matched \"{question.strip()}\" across {', '.join(docs[:4]) or 'the loaded store'}. "
             "Ask a compliance, permission, or document question (for example, Contractor PII export, Vendor DB access, or uploaded PDF rules)."
         )
     return {
-        "mode": "llm_unavailable" if error else "no_policy_match",
+        "mode": "relate_guide" if error else "no_policy_match",
         "provider": provider,
         "model": model,
         "question": question,
@@ -260,6 +268,12 @@ def _no_match_payload(
         "citations_verified": True,
         "quotes_verified": True,
         "graph_result": None,
+        "suggestions": [
+            "How do we resolve the active conflict?",
+            "Can a contractor export EU customer PII with manager approval?",
+            "Can a SOC2 vendor keep persistent production DB credentials?",
+        ] if error else [],
+        "note": f"LLM endpoint unavailable ({type(error).__name__}); returned Relate store guidance." if error else None,
     }
 
 
@@ -268,6 +282,9 @@ def ask_policy_agent(
     provider: str | None = None,
     api_key: str | None = None,
     model: str | None = None,
+    active_actor: str | None = None,
+    active_action: str | None = None,
+    active_conditions: list[str] | None = None,
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> dict[str, Any]:
     """Answer any user message via LLM + Relate graph grounding, with deterministic policy fallback."""
@@ -281,21 +298,30 @@ def ask_policy_agent(
     ]
 
     q_clean = question.strip()
-    has_signal = _has_policy_signal(q_clean, facets, clauses_by_id)
+    q_low = q_clean.lower()
+    active_followup = bool(
+        active_actor
+        and active_action
+        and any(w in q_low for w in ("fix", "solve", "resolve", "this", "why", "explain", "conflict", "denied", "allow", "missing"))
+    )
+    has_signal = _has_policy_signal(q_clean, facets, clauses_by_id) or active_followup
     chosen_provider, resolved_key, chosen_model, base_url = resolve_llm_config(provider, api_key, model)
     vector_hits = vector_search_clauses(question, top_k=5, db_path=db_path)
 
-    if not resolved_key:
-        if not has_signal:
-            return _no_match_payload(question, chosen_provider, None, overview)
-        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
-            question, facets, overview=overview, vector_hits=vector_hits
-        )
+    def _deterministic_response(mode_name: str, mdl_name: str | None, note_txt: str) -> dict[str, Any]:
+        if active_followup and active_actor and active_action:
+            matched_actor = active_actor
+            matched_action = active_action
+            matched_conds = list(active_conditions or [])
+        else:
+            matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
+                question, facets, overview=overview, vector_hits=vector_hits
+            )
         graph_res = evaluate_scenario(matched_actor, matched_action, matched_conds, db_path=db_path)
         return {
-            "mode": "deterministic_no_key",
+            "mode": mode_name,
             "provider": chosen_provider,
-            "model": None,
+            "model": mdl_name,
             "question": question,
             "inferred_scenario": {
                 "actor": matched_actor,
@@ -311,8 +337,17 @@ def ask_policy_agent(
             "citations_verified": True,
             "quotes_verified": True,
             "graph_result": graph_res,
-            "note": "Zero-key hybrid Vector + Relate Cypher solver mapped your question deterministically.",
+            "note": note_txt,
         }
+
+    if not resolved_key:
+        if not has_signal:
+            return _no_match_payload(question, chosen_provider, None, overview)
+        return _deterministic_response(
+            "deterministic_no_key",
+            None,
+            "Zero-key hybrid Vector + Relate Cypher solver mapped your question deterministically.",
+        )
 
     def _caller(prompt_text: str, sys_prompt: str) -> str:
         return call_chat_completion(
@@ -322,7 +357,7 @@ def ask_policy_agent(
             model=chosen_model,
             base_url=base_url,
             system_prompt=sys_prompt,
-            timeout=5.0,
+            timeout=3.0,
         )
 
     try:
@@ -330,8 +365,14 @@ def ask_policy_agent(
             {"id": h["id"], "file": h.get("file_name"), "effect": h.get("effect"), "text": h.get("text", "")[:220]}
             for h in vector_hits.get("top_hits", [])[:4]
         ]
+        active_ctx = (
+            {"actor": active_actor, "action": active_action, "conditions": active_conditions or []}
+            if active_actor and active_action
+            else None
+        )
         route_prompt = (
             f"Loaded documents ({overview['stats'].get('clauses', 0)} rules): {json.dumps(docs_summary)}\n"
+            f"Currently viewed graph scenario: {json.dumps(active_ctx)}\n"
             f"Graph Actors: {facets['actors']}\n"
             f"Graph Actions: {facets['actions']}\n"
             f"Graph Conditions: {facets['conditions']}\n"
@@ -340,7 +381,7 @@ def ask_policy_agent(
             "Decide intent:\n"
             '- If conversational/general chat OR answerable without running a specific (actor, action) permission check, '
             'return JSON: {"intent": "chat", "answer": "<helpful, concise response grounded in loaded docs when relevant>"}\n'
-            '- If it asks about a policy/permission/conflict/safeguard, return JSON: '
+            '- If it asks about a policy/permission/conflict/safeguard (or refers to "this" currently viewed scenario), return JSON: '
             '{"intent": "policy", "actor": "<exact actor>", "action": "<exact action>", "conditions": ["<exact conditions>"]}'
         )
 
@@ -427,28 +468,8 @@ def ask_policy_agent(
     except Exception as exc:
         if not has_signal:
             return _no_match_payload(question, chosen_provider, chosen_model, overview, error=exc)
-        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
-            question, facets, overview=overview, vector_hits=vector_hits
+        return _deterministic_response(
+            "deterministic_fallback",
+            chosen_model,
+            f"LLM endpoint unavailable ({type(exc).__name__}); answered deterministically via Relate Cypher.",
         )
-        graph_res = evaluate_scenario(matched_actor, matched_action, matched_conds, db_path=db_path)
-        return {
-            "mode": "deterministic_fallback",
-            "provider": chosen_provider,
-            "model": chosen_model,
-            "question": question,
-            "inferred_scenario": {
-                "actor": matched_actor,
-                "action": matched_action,
-                "conditions": matched_conds,
-            },
-            "answer": _synthesize_grounded_answer(question, graph_res, vector_hits),
-            "resolution_steps": _build_resolution_steps(graph_res),
-            "proof_rules": _build_proof_rules(graph_res),
-            "vector_matches": vector_hits.get("top_hits", [])[:3],
-            "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
-            "quotes": [c["text"] for c in graph_res["winning_clauses"]],
-            "citations_verified": True,
-            "quotes_verified": True,
-            "graph_result": graph_res,
-            "note": f"LLM endpoint unavailable ({type(exc).__name__}); answered deterministically via Relate Cypher.",
-        }

@@ -78,6 +78,27 @@ def test_api_agent_unmatched_without_key_does_not_fake_conflict(monkeypatch) -> 
     assert body["graph_result"] is None
 
 
+def test_api_agent_active_scenario_followup_fixes_conflict(monkeypatch) -> None:
+    for var in ("CLAUSEGRAPH_LLM_PROVIDER", "COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    r = client.post(
+        "/api/agent-ask",
+        json={
+            "question": "how to fix this",
+            "active_actor": "Vendor",
+            "active_action": "AccessProdDB",
+            "active_conditions": ["SOC2TypeIIValid"],
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["inferred_scenario"]["actor"] == "Vendor"
+    assert body["inferred_scenario"]["action"] == "AccessProdDB"
+    assert body["graph_result"]["verdict"] == "AMBIGUOUS_CONFLICT"
+    assert len(body["proof_rules"]) >= 2
+    assert len(body["resolution_steps"]) >= 1
+
+
 def test_api_agent_llm_handles_chat_without_hardcoding(monkeypatch) -> None:
     monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
     monkeypatch.setenv("COVEXCODE_API_KEY", "bx-test-key")

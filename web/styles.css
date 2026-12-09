@@ -226,7 +226,8 @@ body {
 .shell-full {
   display: grid;
   grid-template-columns: 1fr;
-  height: calc(100vh - 48px);
+  height: calc(100dvh - 48px);
+  min-height: 0;
   width: 100vw;
 }
 
@@ -570,6 +571,9 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
   height: 2000px;
   will-change: transform;
 }
+.world.is-fitting {
+  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
 
 .wires-svg {
   position: absolute;
@@ -714,10 +718,10 @@ body.chat-open .edge-dock {
 /* RIGHT-SIDE FLOATING SOLVER PLAYGROUND (IMAGE-4 DARK GLASS + GLOWING ORB) */
 .ai-chat-panel {
   position: absolute;
-  right: 18px;
-  top: 18px;
+  right: 16px;
+  top: 14px;
   bottom: 18px;
-  width: min(410px, calc(100vw - 36px));
+  width: min(410px, calc(100vw - 32px));
   z-index: 34;
   opacity: 0;
   visibility: hidden;
@@ -868,14 +872,14 @@ body.chat-open .edge-dock {
 }
 
 .solver-composer {
-  margin: 0 14px 14px;
+  margin: 0 12px 12px;
   background: #13151a;
   border: 1px solid #262933;
   border-radius: 18px;
-  padding: 10px 10px 9px 14px;
+  padding: 9px 10px 8px 13px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 7px;
   flex-shrink: 0;
   transition: border-color 0.16s, background 0.16s;
 }

@@ -54,6 +54,9 @@ class AgentRequest(BaseModel):
     provider: str | None = None
     api_key: str | None = None
     model: str | None = None
+    active_actor: str | None = None
+    active_action: str | None = None
+    active_conditions: list[str] | None = None
 
 
 class ImportPolicyRequest(BaseModel):
@@ -115,6 +118,9 @@ def api_agent_ask(req: AgentRequest) -> dict[str, Any]:
             provider=req.provider,
             api_key=req.api_key,
             model=req.model,
+            active_actor=req.active_actor,
+            active_action=req.active_action,
+            active_conditions=req.active_conditions,
             db_path=DEFAULT_DB_PATH,
         )
     except ValueError as exc:

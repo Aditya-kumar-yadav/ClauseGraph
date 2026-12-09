@@ -675,9 +675,16 @@ function drawWires() {
   });
 }
 
-function fitGraph() {
+function fitGraph(animate = false) {
   if (graphNodes.length === 0) return;
   const vp = document.getElementById("canvas-viewport").getBoundingClientRect();
+  const chatOpen = document.body.classList.contains("chat-open") && window.innerWidth > 820;
+  const rightReserve = chatOpen ? 434 : 24;
+  const usableW = Math.max(320, vp.width - rightReserve - 40);
+  const verdictVisible = !document.getElementById("floating-verdict").classList.contains("hidden");
+  const topReserve = verdictVisible ? 156 : 74;
+  const usableH = Math.max(240, vp.height - topReserve - 28);
+
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   graphNodes.forEach((n) => {
     minX = Math.min(minX, n.x);
@@ -687,10 +694,16 @@ function fitGraph() {
   });
   const gw = maxX - minX;
   const gh = maxY - minY;
-  const scale = Math.min(1.05, Math.min((vp.width - 80) / gw, (vp.height - 130) / gh));
-  cam.scale = Math.max(0.45, scale);
-  cam.x = (vp.width - gw * cam.scale) / 2 - minX * cam.scale;
-  cam.y = Math.max(76, (vp.height - gh * cam.scale) / 2 - minY * cam.scale);
+  const scale = Math.min(1.0, Math.min(usableW / gw, usableH / gh));
+  cam.scale = Math.max(0.38, scale);
+  cam.x = 24 + (usableW - gw * cam.scale) / 2 - minX * cam.scale;
+  cam.y = topReserve + Math.max(0, (usableH - gh * cam.scale) / 2) - minY * cam.scale;
+
+  const world = document.getElementById("world");
+  if (animate) {
+    world.classList.add("is-fitting");
+    setTimeout(() => world.classList.remove("is-fitting"), 380);
+  }
   applyTransform();
 }
 
@@ -930,6 +943,7 @@ function toggleChatPanel(forceState = null) {
   panel.classList.toggle("is-open", chatPanelOpen);
   document.body.classList.toggle("chat-open", chatPanelOpen);
   document.getElementById("dock-chat").classList.toggle("active", chatPanelOpen);
+  if (graphNodes.length > 0) fitGraph(true);
   if (chatPanelOpen) {
     const inlineIn = document.getElementById("chat-inline-input");
     if (inlineIn) setTimeout(() => inlineIn.focus(), 220);
@@ -1033,7 +1047,12 @@ async function runAskQuestion(overrideQuestion = null) {
     const resp = await fetch("/api/agent-ask", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ question }),
+      body: JSON.stringify({
+        question,
+        active_actor: currentState.actor || null,
+        active_action: currentState.action || null,
+        active_conditions: Array.from(currentState.conditions || []),
+      }),
     });
     const data = await resp.json();
     typingDiv.remove();
@@ -1674,7 +1693,7 @@ function setupPanZoom() {
     cam.scale = Math.max(0.35, cam.scale * 0.85);
     applyTransform();
   });
-  document.getElementById("btn-fit").addEventListener("click", fitGraph);
+  document.getElementById("btn-fit").addEventListener("click", () => fitGraph(true));
 }
 
 async function bootstrap() {
