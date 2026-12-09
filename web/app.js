@@ -741,13 +741,11 @@ async function runAnalyzeAll() {
 async function runAskQuestion() {
   const question = document.getElementById("question-input").value.trim();
   if (!question) return;
-  const provider = document.getElementById("agent-provider").value;
-  const apiKey = document.getElementById("agent-key").value.trim();
 
   const resp = await fetch("/api/agent-ask", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ question, provider, api_key: apiKey || null }),
+    body: JSON.stringify({ question }),
   });
   const data = await resp.json();
   if (!resp.ok) return alert(data.detail || "Question failed");
@@ -1198,11 +1196,6 @@ async function bootstrap() {
   document.getElementById("ask-form").addEventListener("submit", (e) => {
     e.preventDefault();
     runAskQuestion();
-  });
-  document.getElementById("btn-toggle-key").addEventListener("click", () => {
-    const pop = document.getElementById("key-popover");
-    pop.classList.toggle("hidden");
-    document.getElementById("btn-toggle-key").classList.toggle("active", !pop.classList.contains("hidden"));
   });
   document.getElementById("btn-open-judge").addEventListener("click", () => {
     document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));

@@ -6,8 +6,8 @@
   <title>ClauseGraph</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=12" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=13" />
 </head>
 <body>
   <header class="topbar">
@@ -141,27 +141,9 @@
           </div>
         </div>
 
-        <div id="key-popover" class="key-popover hidden">
-          <div class="kp-head">
-            <span>Optional BYO API Key</span>
-            <span class="mono-sm">Never saved</span>
-          </div>
-          <div class="kp-row">
-            <select id="agent-provider">
-              <option value="openai">OpenAI (gpt-4o-mini)</option>
-              <option value="gemini">Gemini (gemini-2.5-flash)</option>
-              <option value="anthropic">Anthropic (claude-3-5-sonnet)</option>
-            </select>
-            <input id="agent-key" type="password" placeholder="Paste API key..." />
-          </div>
-        </div>
-
         <form id="ask-form" class="float-ask-bar">
           <svg class="ic ask-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
           <input id="question-input" type="text" placeholder="Ask a policy question (e.g. Can a contractor export EU customer PII with manager approval?)" />
-          <button id="btn-toggle-key" class="bar-icon-btn" type="button" title="Optional BYO API Key">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-          </button>
           <button id="btn-ask" class="bar-submit-btn" type="submit">Check Rule</button>
         </form>
       </div>
@@ -329,6 +311,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=12"></script>
+  <script src="/static/app.js?v=13"></script>
 </body>
 </html>

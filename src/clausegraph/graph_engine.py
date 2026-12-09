@@ -538,7 +538,7 @@ def export_viz_html(
   <title>ClauseGraph — Full Relate Lineage</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
   <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
   <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
   <script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
@@ -548,7 +548,7 @@ def export_viz_html(
       margin: 0;
       background: #0a0a0a;
       color: #ffffff;
-      font-family: "Inter", sans-serif;
+      font-family: "Geist", sans-serif;
       overflow: hidden;
       height: 100vh;
       background-image: radial-gradient(#1f1f24 1px, transparent 1px);
@@ -578,8 +578,8 @@ def export_viz_html(
       border-radius: 9px;
       padding: 6px 10px;
     }}
-    .title {{ font-family: "Space Grotesk", sans-serif; font-weight: 700; font-size: 13.5px; }}
-    .meta {{ font-family: "JetBrains Mono", monospace; font-size: 11px; color: #a1a1aa; }}
+    .title {{ font-family: "Syne", "Geist", sans-serif; font-weight: 800; font-size: 13.5px; letter-spacing: -0.02em; }}
+    .meta {{ font-family: "Geist Mono", monospace; font-size: 11px; color: #a1a1aa; }}
     .btn {{
       background: #141417;
       border: 1px solid #2a2a30;
@@ -607,7 +607,7 @@ def export_viz_html(
       font-size: 12px;
       color: #d4d4d8;
     }}
-    .inspector code {{ font-family: "JetBrains Mono", monospace; color: #ffffff; font-size: 11px; }}
+    .inspector code {{ font-family: "Geist Mono", monospace; color: #ffffff; font-size: 11px; }}
   </style>
 </head>
 <body>
@@ -674,7 +674,7 @@ def export_viz_html(
               "border-color": "#2e2e34",
               color: "#ffffff",
               label: "data(disp)",
-              "font-family": "JetBrains Mono, monospace",
+              "font-family": "Geist Mono, monospace",
               "font-size": 9.5,
               "text-wrap": "wrap",
               "text-valign": "center",
@@ -695,7 +695,7 @@ def export_viz_html(
               "target-arrow-shape": "triangle",
               "curve-style": "bezier",
               label: "",
-              "font-family": "JetBrains Mono, monospace",
+              "font-family": "Geist Mono, monospace",
               "font-size": 8.5,
               color: "#ffffff",
               "text-background-color": "#0a0a0a",

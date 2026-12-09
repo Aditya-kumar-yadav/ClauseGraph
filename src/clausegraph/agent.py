@@ -37,7 +37,7 @@ def _call_openai(prompt: str, api_key: str, model: str, base_url: str | None = N
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
         data=json.dumps(payload).encode("utf-8"),
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
+    with urllib.request.urlopen(req, timeout=12) as resp:
         body = json.loads(resp.read().decode("utf-8"))
     return body["choices"][0]["message"]["content"]
 
@@ -58,7 +58,7 @@ def _call_anthropic(prompt: str, api_key: str, model: str) -> str:
         },
         data=json.dumps(payload).encode("utf-8"),
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
+    with urllib.request.urlopen(req, timeout=12) as resp:
         body = json.loads(resp.read().decode("utf-8"))
     return next(b["text"] for b in body.get("content", []) if b.get("type") == "text")
 
@@ -75,7 +75,7 @@ def _call_gemini(prompt: str, api_key: str, model: str) -> str:
         headers={"Content-Type": "application/json"},
         data=json.dumps(payload).encode("utf-8"),
     )
-    with urllib.request.urlopen(req, timeout=45) as resp:
+    with urllib.request.urlopen(req, timeout=12) as resp:
         body = json.loads(resp.read().decode("utf-8"))
     return body["candidates"][0]["content"]["parts"][0]["text"]
 
@@ -200,81 +200,103 @@ def ask_policy_agent(
             "citations_verified": True,
             "quotes_verified": True,
             "graph_result": graph_res,
-            "note": "Zero-key deterministic parser mapped your question to Cypher parameters. Add a BYO key for full LLM synthesis.",
+            "note": "Zero-key deterministic parser mapped your question to Cypher parameters. Add a BYO key in .env for full LLM synthesis.",
         }
 
-    # Step 1: Ask the LLM to map the question to exact graph facets.
-    parse_prompt = (
-        f"Map the user's policy question to exact graph entities.\n"
-        f"Available Actors: {facets['actors']}\n"
-        f"Available Actions: {facets['actions']}\n"
-        f"Available Conditions: {facets['conditions']}\n\n"
-        f"Question: {question}\n\n"
-        'Return ONLY JSON: {"actor": "<exact actor>", "action": "<exact action>", "conditions": ["<exact conditions>"]}'
-    )
+    try:
+        # Step 1: Ask the LLM to map the question to exact graph facets.
+        parse_prompt = (
+            f"Map the user's policy question to exact graph entities.\n"
+            f"Available Actors: {facets['actors']}\n"
+            f"Available Actions: {facets['actions']}\n"
+            f"Available Conditions: {facets['conditions']}\n\n"
+            f"Question: {question}\n\n"
+            'Return ONLY JSON: {"actor": "<exact actor>", "action": "<exact action>", "conditions": ["<exact conditions>"]}'
+        )
 
-    caller = {
-        "openai": lambda p, k, m: _call_openai(p, k, m, base_url=base_url),
-        "gemini": _call_gemini,
-        "anthropic": _call_anthropic,
-    }[chosen_provider]
+        caller = {
+            "openai": lambda p, k, m: _call_openai(p, k, m, base_url=base_url),
+            "gemini": _call_gemini,
+            "anthropic": _call_anthropic,
+        }[chosen_provider]
 
-    parsed = _extract_json_block(caller(parse_prompt, resolved_key, chosen_model))
-    actor = parsed.get("actor", facets["actors"][0])
-    action = parsed.get("action", facets["actions"][0])
-    conditions = [c for c in parsed.get("conditions", []) if c in facets["conditions"]]
+        parsed = _extract_json_block(caller(parse_prompt, resolved_key, chosen_model))
+        actor = parsed.get("actor", facets["actors"][0])
+        action = parsed.get("action", facets["actions"][0])
+        conditions = [c for c in parsed.get("conditions", []) if c in facets["conditions"]]
 
-    graph_res = evaluate_scenario(actor, action, conditions, db_path=db_path)
+        graph_res = evaluate_scenario(actor, action, conditions, db_path=db_path)
 
-    # Step 2: Ask the LLM to synthesize a grounded explanation using ONLY the Relate graph output.
-    evidence_bundle = {
-        "verdict": graph_res["verdict"],
-        "summary": graph_res["summary"],
-        "override_chain": graph_res["override_chain"],
-        "missing_conditions": graph_res["missing_conditions"],
-        "blind_spots": graph_res["blind_spots"],
-        "clauses": [
-            {
-                "id": c["id"],
-                "doc_title": c["doc_title"],
-                "line_ref": c["line_ref"],
-                "effect": c["effect"],
-                "text": c["text"],
-            }
-            for c in graph_res["active_clauses"]
-        ],
-        "vector_top_hits": [
-            {"id": h["id"], "score": round(h["score"], 3), "effect": h["effect"]}
-            for h in vector_hits["top_hits"][:3]
-        ],
-    }
+        # Step 2: Ask the LLM to synthesize a grounded explanation using ONLY the Relate graph output.
+        evidence_bundle = {
+            "verdict": graph_res["verdict"],
+            "summary": graph_res["summary"],
+            "override_chain": graph_res["override_chain"],
+            "missing_conditions": graph_res["missing_conditions"],
+            "blind_spots": graph_res["blind_spots"],
+            "clauses": [
+                {
+                    "id": c["id"],
+                    "doc_title": c["doc_title"],
+                    "line_ref": c["line_ref"],
+                    "effect": c["effect"],
+                    "text": c["text"],
+                }
+                for c in graph_res["active_clauses"]
+            ],
+            "vector_top_hits": [
+                {"id": h["id"], "score": round(h["score"], 3), "effect": h["effect"]}
+                for h in vector_hits["top_hits"][:3]
+            ],
+        }
 
-    synth_prompt = (
-        f"Question: {question}\n\n"
-        f"Relate Graph Verdict & Evidence:\n{json.dumps(evidence_bundle, indent=2)}\n\n"
-        "Explain the verdict concisely in 2-3 sentences. You MUST only cite clause IDs from the evidence "
-        "and include at least one exact verbatim substring quote from a clause's `text` field.\n"
-        'Return ONLY JSON: {"answer": "...", "cited_clauses": ["..."], "quotes": ["..."]}'
-    )
+        synth_prompt = (
+            f"Question: {question}\n\n"
+            f"Relate Graph Verdict & Evidence:\n{json.dumps(evidence_bundle, indent=2)}\n\n"
+            "Explain the verdict concisely in 2-3 sentences. You MUST only cite clause IDs from the evidence "
+            "and include at least one exact verbatim substring quote from a clause's `text` field.\n"
+            'Return ONLY JSON: {"answer": "...", "cited_clauses": ["..."], "quotes": ["..."]}'
+        )
 
-    synth = _extract_json_block(caller(synth_prompt, resolved_key, chosen_model))
-    cited = synth.get("cited_clauses", [])
-    quotes = synth.get("quotes", [])
+        synth = _extract_json_block(caller(synth_prompt, resolved_key, chosen_model))
+        cited = synth.get("cited_clauses", [])
+        quotes = synth.get("quotes", [])
 
-    citations_verified = bool(cited) and all(cid in clauses_by_id for cid in cited)
-    all_texts = " ".join(c["text"] for c in clauses_by_id.values())
-    quotes_verified = bool(quotes) and all(q and (q in all_texts) for q in quotes)
+        citations_verified = bool(cited) and all(cid in clauses_by_id for cid in cited)
+        all_texts = " ".join(c["text"] for c in clauses_by_id.values())
+        quotes_verified = bool(quotes) and all(q and (q in all_texts) for q in quotes)
 
-    return {
-        "mode": "byo_key_agent",
-        "provider": chosen_provider,
-        "model": chosen_model,
-        "question": question,
-        "inferred_scenario": {"actor": actor, "action": action, "conditions": conditions},
-        "answer": synth.get("answer", graph_res["summary"]),
-        "cited_clauses": cited,
-        "quotes": quotes,
-        "citations_verified": citations_verified,
-        "quotes_verified": quotes_verified,
-        "graph_result": graph_res,
-    }
+        return {
+            "mode": "byo_key_agent",
+            "provider": chosen_provider,
+            "model": chosen_model,
+            "question": question,
+            "inferred_scenario": {"actor": actor, "action": action, "conditions": conditions},
+            "answer": synth.get("answer", graph_res["summary"]),
+            "cited_clauses": cited,
+            "quotes": quotes,
+            "citations_verified": citations_verified,
+            "quotes_verified": quotes_verified,
+            "graph_result": graph_res,
+        }
+    except Exception as exc:
+        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(question, facets)
+        graph_res = evaluate_scenario(matched_actor, matched_action, matched_conds, db_path=db_path)
+        return {
+            "mode": "deterministic_fallback",
+            "provider": chosen_provider,
+            "model": chosen_model,
+            "question": question,
+            "inferred_scenario": {
+                "actor": matched_actor,
+                "action": matched_action,
+                "conditions": matched_conds,
+            },
+            "answer": graph_res["summary"],
+            "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
+            "quotes": [c["text"] for c in graph_res["winning_clauses"]],
+            "citations_verified": True,
+            "quotes_verified": True,
+            "graph_result": graph_res,
+            "note": f"LLM endpoint unavailable ({type(exc).__name__}); answered deterministically via Relate Cypher.",
+        }
