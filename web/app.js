@@ -965,6 +965,23 @@ function getSuggestedPrompts() {
   return prompts.slice(0, 4);
 }
 
+function renderWelcomeChips() {
+  const wrap = document.getElementById("chat-welcome-chips");
+  if (!wrap) return;
+  wrap.innerHTML = getSuggestedPrompts()
+    .slice(0, 3)
+    .map(
+      (p) => `<button class="chat-guide-btn" type="button" data-q="${esc(p.text)}">
+      <small>${esc(p.kind)}</small>
+      <span>${esc(p.text)}</span>
+    </button>`
+    )
+    .join("");
+  wrap.querySelectorAll(".chat-guide-btn").forEach((btn) => {
+    btn.addEventListener("click", () => runAskQuestion(btn.dataset.q));
+  });
+}
+
 function renderChatPresetsPopover() {
   const pop = document.getElementById("chat-presets-pop");
   if (!pop) return;
@@ -997,18 +1014,18 @@ async function runAskQuestion(overrideQuestion = null) {
   if (presetsPop) presetsPop.classList.add("hidden");
   document.getElementById("btn-chat-presets").classList.remove("active");
 
-  const box = document.getElementById("chat-messages");
-  box.classList.remove("hidden");
-  document.getElementById("btn-chat-clear").classList.remove("hidden");
+  const welcome = document.getElementById("chat-welcome");
+  if (welcome) welcome.classList.add("hidden");
 
+  const box = document.getElementById("chat-messages");
   const userDiv = document.createElement("div");
   userDiv.className = "chat-msg user";
   userDiv.innerHTML = `<div class="chat-user-bubble">${esc(question)}</div>`;
   box.appendChild(userDiv);
 
   const typingDiv = document.createElement("div");
-  typingDiv.className = "chat-typing";
-  typingDiv.textContent = "Querying Relate Graph & Vector Index…";
+  typingDiv.className = "chat-thinking";
+  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" aria-hidden="true"></span><span>Thinking…</span>`;
   box.appendChild(typingDiv);
   box.scrollTop = box.scrollHeight;
 
@@ -1060,15 +1077,18 @@ function appendBotAnswerTurn(data) {
   const botDiv = document.createElement("div");
   botDiv.className = "chat-msg";
   botDiv.innerHTML = `
-    <div class="chat-bot-card ${toneCls}">
-      <div class="chat-bot-top">
-        <strong style="font-size:12px;color:#fff">${esc(labelText)}</strong>
-        <span class="fv-ms">${res.latency_ms ?? 0} ms</span>
+    <div class="chat-bot-row">
+      <span class="solver-orb solver-orb-sm" aria-hidden="true"></span>
+      <div class="chat-bot-content">
+        <div class="chat-bot-meta">
+          <span class="chat-verdict-dot ${toneCls}">${esc(labelText)}</span>
+          <span class="fv-ms">${res.latency_ms ?? 0} ms</span>
+        </div>
+        <div class="chat-bot-ans">${esc(data.answer || res.summary || "")}</div>
+        ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
+        <div class="fv-tags">${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}${citesHtml}${vecHtml}</div>
+        ${whatIfBtn}
       </div>
-      <div class="chat-bot-ans">${esc(data.answer || res.summary || "")}</div>
-      ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
-      <div class="fv-tags" style="margin-top:2px">${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}${citesHtml}${vecHtml}</div>
-      ${whatIfBtn}
     </div>
   `;
   box.appendChild(botDiv);
@@ -1472,6 +1492,9 @@ async function refreshGraphData() {
     `<strong>${docs.length} docs</strong> <span class="pill-sep">·</span> ${fullGraph.stats.clauses} rules <span class="pill-sep">·</span> <span class="pill-file">policies.rl</span>`;
   const capFiles = document.getElementById("btn-cap-files");
   if (capFiles) capFiles.textContent = `${docs.length} file${docs.length === 1 ? "" : "s"}`;
+  const solverSub = document.getElementById("solver-sub");
+  if (solverSub) solverSub.textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules · Relate Cypher`;
+  renderWelcomeChips();
   renderChatPresetsPopover();
   const docsTabEl = document.getElementById("dtab-docs");
   if (docsTabEl) docsTabEl.innerHTML = "";
@@ -1633,9 +1656,9 @@ async function bootstrap() {
   document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
   document.getElementById("btn-chat-clear").addEventListener("click", () => {
     const box = document.getElementById("chat-messages");
-    box.innerHTML = "";
-    box.classList.add("hidden");
-    document.getElementById("btn-chat-clear").classList.add("hidden");
+    box.querySelectorAll(".chat-msg, .chat-thinking").forEach((el) => el.remove());
+    const welcome = document.getElementById("chat-welcome");
+    if (welcome) welcome.classList.remove("hidden");
   });
   document.getElementById("btn-chat-presets").addEventListener("click", () => {
     const pop = document.getElementById("chat-presets-pop");
