@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=20" />
+  <link rel="stylesheet" href="/static/styles.css?v=21" />
 </head>
 <body>
   <header class="topbar">
@@ -146,12 +146,72 @@
           </div>
         </div>
 
+        <div id="quick-prompts" class="quick-prompts"></div>
+
         <form id="ask-form" class="float-ask-bar">
           <svg class="ic ask-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="question-input" type="text" placeholder="Ask a policy question (e.g. Can a contractor export EU customer PII with manager approval?)" />
-          <button id="btn-ask" class="bar-submit-btn" type="submit">Check Rule</button>
+          <input id="question-input" type="text" placeholder="Ask how policies apply, what's missing, or resolve a conflict…" />
+          <button id="btn-ask" class="bar-submit-btn" type="submit">Solve</button>
         </form>
       </div>
+
+      <!-- RIGHT-EDGE DYNAMIC AI DOCK (REFERENCE EDGE PILL BAR) -->
+      <aside id="edge-dock" class="edge-dock" aria-label="AI Solver & Graph Dock">
+        <button id="dock-chat" class="dock-node" type="button" title="Open AI Policy Solver Chat">
+          <div class="dock-ring">
+            <svg viewBox="0 0 40 40">
+              <circle class="dr-track" cx="20" cy="20" r="16" />
+              <circle id="dock-chat-arc" class="dr-arc" cx="20" cy="20" r="16" stroke="#c94a4a" stroke-dasharray="100.5" stroke-dashoffset="22" />
+            </svg>
+            <svg class="dr-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          </div>
+          <span id="dock-chat-pct" class="dock-pct">AI</span>
+        </button>
+
+        <button id="dock-bench" class="dock-node" type="button" title="Relate Graph Benchmark (100%)">
+          <div class="dock-ring">
+            <svg viewBox="0 0 40 40">
+              <circle class="dr-track" cx="20" cy="20" r="16" />
+              <circle class="dr-arc" cx="20" cy="20" r="16" stroke="#3d9e6f" stroke-dasharray="100.5" stroke-dashoffset="0" />
+            </svg>
+            <svg class="dr-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+          </div>
+          <span class="dock-pct">100%</span>
+        </button>
+
+        <button id="dock-scan" class="dock-node" type="button" title="Scan Cross-Doc Clashes">
+          <div class="dock-ring">
+            <svg viewBox="0 0 40 40">
+              <circle class="dr-track" cx="20" cy="20" r="16" />
+              <circle class="dr-arc" cx="20" cy="20" r="16" stroke="#b8933e" stroke-dasharray="100.5" stroke-dashoffset="38" />
+            </svg>
+            <svg class="dr-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          </div>
+          <span id="dock-scan-pct" class="dock-pct">Audit</span>
+        </button>
+
+        <button id="dock-upload" class="dock-gear" type="button" title="Upload PDF / Policy / Image">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+      </aside>
+
+      <!-- FLOATING PROBLEM-SOLVING AI CHATTER PANEL -->
+      <aside id="ai-chat-panel" class="ai-chat-panel hidden" aria-label="ClauseGraph AI Solver">
+        <div class="chat-head">
+          <div class="chat-head-left">
+            <span class="status-dot"></span>
+            <div>
+              <strong>ClauseGraph Solver</strong>
+              <small id="chat-scope-sub">Relate Cypher + Vector Hybrid</small>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px">
+            <button id="btn-chat-clear" class="mini-btn" type="button" style="padding:3px 8px;font-size:10px">Clear</button>
+            <button id="btn-chat-close" class="mini-btn" type="button" style="padding:3px 8px;font-size:10px">×</button>
+          </div>
+        </div>
+        <div id="chat-messages" class="chat-messages"></div>
+      </aside>
 
       <div class="float-legend">
         <span><i class="w-line w-solid"></i>Rule Flow</span>
@@ -316,6 +376,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=21"></script>
 </body>
 </html>

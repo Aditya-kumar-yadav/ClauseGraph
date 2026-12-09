@@ -102,37 +102,65 @@ def _resolve_provider_key(
     raise ValueError(f"Unsupported provider '{chosen}'. Use openai, gemini, or anthropic.")
 
 
-def _infer_scenario_without_key(question: str, facets: dict[str, list[str]]) -> tuple[str, str, list[str]]:
-    """Deterministic keyword/synonym mapper so zero-key NL questions hit the right Cypher parameters."""
+def _infer_scenario_without_key(
+    question: str,
+    facets: dict[str, list[str]],
+    overview: dict[str, Any] | None = None,
+    vector_hits: dict[str, Any] | None = None,
+) -> tuple[str, str, list[str]]:
+    """Deterministic keyword + vector-assisted mapper so zero-key NL questions hit the right Cypher parameters."""
     q = question.lower()
     actor_aliases = {
-        "Contractor": ["contractor", "freelancer", "external dev"],
+        "Contractor": ["contractor", "freelancer", "external dev", "external"],
         "FullTimeEmployee": ["full-time", "full time", "employee", "staff", "fte", "engineer"],
-        "Vendor": ["vendor", "supplier", "third-party", "third party"],
+        "Vendor": ["vendor", "supplier", "third-party", "third party", "service provider"],
         "Subprocessor": ["subprocessor", "sub-processor"],
         "EngineeringLead": ["engineering lead", "eng lead", "on-call", "oncall"],
         "SecurityAuditor": ["auditor", "security auditor"],
+        "Organization": ["organization", "organizational", "enterprise", "company", "nist"],
+        "Customer": ["customer", "client"],
     }
     action_aliases = {
-        "ExportCustomerPII": ["export", "pii", "customer data", "eu data"],
-        "AccessProdDB": ["prod db", "production db", "production database", "database credentials", "access prod"],
-        "DeployUnencrypted": ["unencrypted", "without encryption", "no tls"],
-        "SubcontractProcessing": ["subcontract", "schedule c", "subprocessor"],
-        "ShareTelemetryLogs": ["telemetry", "diagnostic", "logs"],
-        "UseExternalLLM": ["external llm", "chatgpt", "claude", "llm", "ai code"],
+        "ExportCustomerPII": ["export", "pii", "customer data", "eu data", "personal data", "privacy"],
+        "AccessProdDB": ["prod db", "production db", "production database", "database credentials", "access prod", "credentials", "identity"],
+        "DeployUnencrypted": ["unencrypted", "without encryption", "no tls", "encrypt"],
+        "SubcontractProcessing": ["subcontract", "schedule c", "subprocessor", "supply chain", "third-party risk"],
+        "ShareTelemetryLogs": ["telemetry", "diagnostic", "share log"],
+        "UseExternalLLM": ["external llm", "chatgpt", "claude", "llm", "ai code", "generative ai"],
         "UseLocalLLM": ["local llm", "open-weights", "local model"],
         "BypassMFA": ["bypass mfa", "disable mfa", "without mfa"],
         "RotateEncryptionKeys": ["rotate", "encryption key"],
+        "RespondToIncidents": ["incident planning", "incident response", "recovery"],
+        "ManageCyberRisk": ["cybersecurity risk", "risk management", "nist", "csf"],
     }
 
     matched_actor = next(
         (a for a in facets["actors"] if a.lower() in q or any(k in q for k in actor_aliases.get(a, []))),
-        facets["actors"][0],
+        None,
     )
     matched_action = next(
         (act for act in facets["actions"] if act.lower() in q or any(k in q for k in action_aliases.get(act, []))),
-        facets["actions"][0],
+        None,
     )
+
+    # Vector-assisted fallback for open-ended questions about newly uploaded PDFs/docs
+    if (matched_actor is None or matched_action is None) and overview and vector_hits:
+        edges = overview.get("edges", [])
+        for hit in vector_hits.get("top_hits", []):
+            cid = hit.get("id")
+            if not cid:
+                continue
+            hit_actors = [e["target"] for e in edges if e.get("source") == cid and e.get("type") == "APPLIES_TO"]
+            hit_actions = [e["target"] for e in edges if e.get("source") == cid and e.get("type") == "GOVERNS"]
+            if matched_actor is None and hit_actors:
+                matched_actor = hit_actors[0]
+            if matched_action is None and hit_actions:
+                matched_action = hit_actions[0]
+            if matched_actor and matched_action:
+                break
+
+    matched_actor = matched_actor or facets["actors"][0]
+    matched_action = matched_action or facets["actions"][0]
 
     cond_aliases = {
         "RegionIsEU": ["eu ", " eu", "europe", "gdpr", "eea"],
@@ -164,6 +192,34 @@ def _infer_scenario_without_key(question: str, facets: dict[str, list[str]]) -> 
     return matched_actor, matched_action, matched_conds
 
 
+def _build_resolution_steps(graph_res: dict[str, Any]) -> list[str]:
+    """Generate actionable problem-solving next steps from the Relate graph verdict."""
+    verdict = graph_res.get("verdict")
+    missing = graph_res.get("missing_conditions", []) or []
+    cycles = graph_res.get("cycles", []) or []
+    steps: list[str] = []
+
+    if verdict == "ALLOWED":
+        winners = [c["id"] for c in graph_res.get("winning_clauses", [])]
+        steps.append(f"All required conditions satisfied ({', '.join(winners) or 'active rule'}).")
+    elif verdict == "DENIED":
+        if missing:
+            steps.append(f"Satisfy missing condition(s): {', '.join(missing)}.")
+        else:
+            steps.append("Explicit prohibition applies; obtain a formal CISO override addendum.")
+        if graph_res.get("override_chain"):
+            top_ov = graph_res["override_chain"][0]
+            steps.append(f"Note override precedence: {top_ov['from']} supersedes {top_ov['to']}.")
+    elif verdict == "AMBIGUOUS_CONFLICT":
+        if cycles:
+            steps.append(f"Break circular override cycle ({' -> '.join(cycles[0])}) before automating.")
+        else:
+            steps.append("Add an explicit OVERRIDES edge in policy Markdown to resolve conflicting clauses.")
+    else:
+        steps.append("Try specifying an actor (Contractor, Vendor, Employee) and action or upload a policy file.")
+    return steps
+
+
 def ask_policy_agent(
     question: str,
     provider: str | None = None,
@@ -182,7 +238,9 @@ def ask_policy_agent(
     vector_hits = vector_search_clauses(question, top_k=5, db_path=db_path)
 
     if not resolved_key:
-        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(question, facets)
+        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
+            question, facets, overview=overview, vector_hits=vector_hits
+        )
         graph_res = evaluate_scenario(matched_actor, matched_action, matched_conds, db_path=db_path)
         return {
             "mode": "deterministic_no_key",
@@ -195,12 +253,14 @@ def ask_policy_agent(
                 "conditions": matched_conds,
             },
             "answer": graph_res["summary"],
+            "resolution_steps": _build_resolution_steps(graph_res),
+            "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
             "quotes": [c["text"] for c in graph_res["winning_clauses"]],
             "citations_verified": True,
             "quotes_verified": True,
             "graph_result": graph_res,
-            "note": "Zero-key deterministic parser mapped your question to Cypher parameters. Add a BYO key in .env for full LLM synthesis.",
+            "note": "Zero-key hybrid Vector + Relate Cypher solver mapped your question deterministically.",
         }
 
     try:
@@ -273,6 +333,8 @@ def ask_policy_agent(
             "question": question,
             "inferred_scenario": {"actor": actor, "action": action, "conditions": conditions},
             "answer": synth.get("answer", graph_res["summary"]),
+            "resolution_steps": _build_resolution_steps(graph_res),
+            "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": cited,
             "quotes": quotes,
             "citations_verified": citations_verified,
@@ -280,7 +342,9 @@ def ask_policy_agent(
             "graph_result": graph_res,
         }
     except Exception as exc:
-        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(question, facets)
+        matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
+            question, facets, overview=overview, vector_hits=vector_hits
+        )
         graph_res = evaluate_scenario(matched_actor, matched_action, matched_conds, db_path=db_path)
         return {
             "mode": "deterministic_fallback",
@@ -293,6 +357,8 @@ def ask_policy_agent(
                 "conditions": matched_conds,
             },
             "answer": graph_res["summary"],
+            "resolution_steps": _build_resolution_steps(graph_res),
+            "vector_matches": vector_hits.get("top_hits", [])[:3],
             "cited_clauses": [c["id"] for c in graph_res["winning_clauses"]],
             "quotes": [c["text"] for c in graph_res["winning_clauses"]],
             "citations_verified": True,

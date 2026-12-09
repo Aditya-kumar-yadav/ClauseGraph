@@ -776,6 +776,15 @@ function updateSidePanels(res, cmp = null) {
   const evBtn = document.getElementById("btn-verdict-quotes");
   if (evBtn) evBtn.addEventListener("click", () => openDrawer("inspect"));
 
+  // Sync Edge Dock chat ring color with verdict
+  const dockArc = document.getElementById("dock-chat-arc");
+  const dockPct = document.getElementById("dock-chat-pct");
+  if (dockArc && dockPct) {
+    dockArc.setAttribute("stroke", res.verdict === "ALLOWED" ? "#3d9e6f" : res.verdict === "DENIED" ? "#c94a4a" : "#b8933e");
+    dockArc.setAttribute("stroke-dashoffset", res.verdict === "ALLOWED" ? "0" : "18");
+    dockPct.textContent = res.verdict === "ALLOWED" ? "Pass" : res.verdict === "DENIED" ? "Deny" : "Clash";
+  }
+
   // Sidebar evidence cards
   let evHtml = "";
   (res.override_chain || []).forEach((ov) => {
@@ -916,6 +925,170 @@ async function runAnalyzeAll() {
   openDrawer("audit");
 }
 
+let chatPanelOpen = false;
+
+function toggleChatPanel(forceState = null) {
+  const panel = document.getElementById("ai-chat-panel");
+  chatPanelOpen = forceState !== null ? forceState : panel.classList.contains("hidden");
+  panel.classList.toggle("hidden", !chatPanelOpen);
+  document.body.classList.toggle("chat-open", chatPanelOpen);
+  document.getElementById("dock-chat").classList.toggle("active", chatPanelOpen);
+  if (chatPanelOpen && !document.getElementById("chat-messages").innerHTML.trim()) {
+    renderChatWelcomeGuide();
+  }
+}
+
+function getSuggestedPrompts() {
+  const prompts = [
+    { kind: "Rule Check", text: "Can a contractor export EU customer PII with manager approval?" },
+    { kind: "Conflict Audit", text: "Can a SOC2 vendor keep persistent production DB credentials?" },
+    { kind: "Missing Safeguard", text: "Can an engineer run a local LLM?" },
+  ];
+  if (fullGraph && fullGraph.nodes) {
+    const uploadedDocs = fullGraph.nodes.filter((n) => n.type === "Document" && n.domain === "Uploaded Document");
+    if (uploadedDocs.length > 0) {
+      const upDoc = uploadedDocs[uploadedDocs.length - 1];
+      const upClauses = fullGraph.nodes.filter((n) => n.type === "Clause" && n.doc_id === upDoc.id);
+      const firstHit = upClauses.find((c) => {
+        const a = fullGraph.edges.some((e) => e.source === c.id && e.type === "APPLIES_TO");
+        const act = fullGraph.edges.some((e) => e.source === c.id && e.type === "GOVERNS");
+        return a && act;
+      }) || upClauses[0];
+      if (firstHit) {
+        const actorE = fullGraph.edges.find((e) => e.source === firstHit.id && e.type === "APPLIES_TO");
+        const actionE = fullGraph.edges.find((e) => e.source === firstHit.id && e.type === "GOVERNS");
+        const q = actorE && actionE
+          ? `What does ${upDoc.file_name} require for ${actorE.target} to ${actionE.target}?`
+          : `Summarize rule ${firstHit.id} in ${upDoc.file_name}`;
+        prompts.unshift({ kind: `Uploaded: ${upDoc.file_name}`, text: q });
+      }
+    }
+  }
+  return prompts.slice(0, 4);
+}
+
+function renderQuickPrompts() {
+  const bar = document.getElementById("quick-prompts");
+  if (!bar) return;
+  const prompts = getSuggestedPrompts();
+  bar.innerHTML = prompts
+    .map((p) => `<button class="qp-chip" type="button" data-q="${esc(p.text)}">${esc(p.text)}</button>`)
+    .join("");
+  bar.querySelectorAll(".qp-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("question-input").value = btn.dataset.q;
+      runAskQuestion();
+    });
+  });
+}
+
+function renderChatWelcomeGuide() {
+  const box = document.getElementById("chat-messages");
+  if (!box) return;
+  const prompts = getSuggestedPrompts();
+  box.innerHTML = `
+    <div class="chat-bot-card">
+      <div class="chat-bot-top">
+        <strong style="font-size:12px;color:#fff">Ask ClauseGraph Anything</strong>
+        <span class="fv-ms">Hybrid Cypher + Vector</span>
+      </div>
+      <div class="chat-bot-ans" style="color:#a1a1aa">
+        Ask permission questions, diagnose blocked actions, check conflicts across PDFs &amp; policies, or test "what-if" safeguards. Tap an example to run it live:
+      </div>
+      <div class="chat-guide-grid">
+        ${prompts
+          .map(
+            (p) => `<button class="chat-guide-btn" type="button" data-q="${esc(p.text)}">
+            <small>${esc(p.kind)}</small>
+            <span>${esc(p.text)}</span>
+          </button>`
+          )
+          .join("")}
+      </div>
+    </div>
+  `;
+  box.querySelectorAll(".chat-guide-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.getElementById("question-input").value = btn.dataset.q;
+      runAskQuestion();
+    });
+  });
+}
+
+function appendChatTurn(question, data) {
+  const box = document.getElementById("chat-messages");
+  if (!box) return;
+  if (box.querySelector(".chat-guide-grid")) box.innerHTML = "";
+
+  const res = data.graph_result || {};
+  const toneCls = res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict";
+  const labelText =
+    res.verdict === "ALLOWED"
+      ? "Permitted ✓"
+      : res.verdict === "DENIED"
+      ? "Blocked ✕"
+      : "Cross-Doc Conflict ⚠";
+
+  const stepsHtml = (data.resolution_steps || [])
+    .map((s) => `<li>${esc(s)}</li>`)
+    .join("");
+  const citesHtml = (data.cited_clauses || [])
+    .slice(0, 4)
+    .map((cid) => `<span class="fv-chip is-rule">${esc(cid)}</span>`)
+    .join("");
+  const vecHtml = (data.vector_matches || [])
+    .slice(0, 2)
+    .map((v) => `<span class="fv-chip">${esc(v.id)} · ${Math.round((v.score || 0) * 100)}%</span>`)
+    .join("");
+
+  const missingList = res.missing_conditions || [];
+  const whatIfBtn =
+    missingList.length > 0
+      ? `<button class="qp-chip chat-whatif" type="button" data-cond="${esc(missingList[0])}" style="align-self:flex-start;border-color:#635024;color:#ead089">
+          + Enable ${esc(missingList[0])} &amp; re-check →
+        </button>`
+      : "";
+
+  const userDiv = document.createElement("div");
+  userDiv.className = "chat-msg user";
+  userDiv.innerHTML = `<div class="chat-user-bubble">${esc(question)}</div>`;
+  box.appendChild(userDiv);
+
+  const botDiv = document.createElement("div");
+  botDiv.className = "chat-msg";
+  botDiv.innerHTML = `
+    <div class="chat-bot-card ${toneCls}">
+      <div class="chat-bot-top">
+        <strong style="font-size:12px;color:#fff">${esc(labelText)}</strong>
+        <span class="fv-ms">${res.latency_ms ?? 0} ms</span>
+      </div>
+      <div class="chat-bot-ans">${esc(data.answer || res.summary || "")}</div>
+      ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
+      <div class="fv-tags" style="margin-top:2px">${citesHtml}${vecHtml}</div>
+      ${whatIfBtn}
+    </div>
+  `;
+  box.appendChild(botDiv);
+  const wi = botDiv.querySelector(".chat-whatif");
+  if (wi) {
+    wi.addEventListener("click", async () => {
+      currentState.conditions.add(wi.dataset.cond);
+      await evaluateCurrentState();
+      const updated = currentState.lastRes;
+      if (updated) {
+        appendChatTurn(`What if ${wi.dataset.cond} is satisfied?`, {
+          answer: updated.summary,
+          resolution_steps: updated.verdict === "ALLOWED" ? [`Verified: ${wi.dataset.cond} satisfies active policy.`] : [`Still requires: ${(updated.missing_conditions || []).join(", ") || "manual review"}`],
+          cited_clauses: (updated.winning_clauses || []).map((c) => c.id),
+          vector_matches: [],
+          graph_result: updated,
+        });
+      }
+    });
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
 async function runAskQuestion() {
   const question = document.getElementById("question-input").value.trim();
   if (!question) return;
@@ -934,6 +1107,8 @@ async function runAskQuestion() {
     currentState.conditions = new Set(data.inferred_scenario.conditions || []);
   }
   if (data.graph_result) updateSidePanels(data.graph_result);
+  toggleChatPanel(true);
+  appendChatTurn(question, data);
 }
 
 const SAMPLE_PASTE_MD = `# Emergency Addendum
@@ -1285,6 +1460,12 @@ async function refreshGraphData() {
   const docs = fullGraph.nodes.filter((n) => n.type === "Document");
   document.getElementById("store-badge-text").innerHTML =
     `<strong>${docs.length} docs</strong> <span class="pill-sep">·</span> ${fullGraph.stats.clauses} rules <span class="pill-sep">·</span> <span class="pill-file">policies.rl</span>`;
+  const scopeSub = document.getElementById("chat-scope-sub");
+  if (scopeSub) scopeSub.textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules`;
+  renderQuickPrompts();
+  if (chatPanelOpen && !document.querySelector("#chat-messages .chat-user-bubble")) {
+    renderChatWelcomeGuide();
+  }
   const docsTabEl = document.getElementById("dtab-docs");
   if (docsTabEl) docsTabEl.innerHTML = "";
 
@@ -1440,6 +1621,12 @@ async function bootstrap() {
     document.querySelectorAll(".nav-dd").forEach((d) => d.classList.remove("open"));
     openDrawer("judge");
   });
+  document.getElementById("dock-chat").addEventListener("click", () => toggleChatPanel());
+  document.getElementById("dock-bench").addEventListener("click", () => openDrawer("judge"));
+  document.getElementById("dock-scan").addEventListener("click", runAnalyzeAll);
+  document.getElementById("dock-upload").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
+  document.getElementById("btn-chat-clear").addEventListener("click", renderChatWelcomeGuide);
   document.getElementById("btn-close-drawer").addEventListener("click", closeDrawer);
   document.getElementById("btn-copy-cypher").addEventListener("click", async (e) => {
     const txt = document.getElementById("cypher-box").textContent;
