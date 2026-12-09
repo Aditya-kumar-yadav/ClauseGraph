@@ -1135,7 +1135,7 @@ ALLOW Contractor ExportCustomerPII during EmergencyIncidentDeclared. OVERRIDES P
 let pendingFile = null;
 let modalTab = "file"; // "file" | "paste"
 let uploadedAsset = null; // { name, meta, objectUrl, isImage, previewText }
-const RING_CIRC = 2 * Math.PI * 56; // 351.86
+const RING_CIRC = 2 * Math.PI * 102; // 640.88
 
 function renderUploadedPill() {
   const pill = document.getElementById("uploaded-pill");
@@ -1177,6 +1177,7 @@ function setModalOpen(isOpen, tab = "file") {
   const modal = document.getElementById("upload-modal");
   document.body.classList.toggle("modal-open", isOpen);
   modal.classList.toggle("hidden", !isOpen);
+  modal.classList.remove("is-loading-screen");
   if (isOpen) {
     document.getElementById("modal-input-view").classList.remove("hidden");
     document.getElementById("modal-loading-view").classList.add("hidden");
@@ -1201,37 +1202,35 @@ function switchModalTab(tab) {
 function setProgressRing(pct, labelText) {
   const clamped = Math.max(0, Math.min(100, Math.round(pct)));
   const arc = document.getElementById("ring-arc");
-  const s1 = document.getElementById("grad-stop-1");
-  const s2 = document.getElementById("grad-stop-2");
   const pctEl = document.getElementById("ring-pct");
+  const subTag = document.getElementById("orb-sub-tag");
   const doneEl = document.getElementById("done-circle");
   const svgEl = document.getElementById("progress-ring-svg");
+  const readoutEl = document.querySelector(".orb-readout");
+  const parseEl = document.getElementById("orb-stage-parse");
+  const vecEl = document.getElementById("orb-stage-vec");
 
   arc.style.strokeDashoffset = RING_CIRC * (1 - clamped / 100);
   pctEl.textContent = `${clamped}%`;
   document.getElementById("loading-label").textContent = labelText;
-
-  if (clamped < 40) {
-    s1.setAttribute("stop-color", "#a1a1aa");
-    s2.setAttribute("stop-color", "#ffffff");
-  } else {
-    s1.setAttribute("stop-color", "#d4d4d8");
-    s2.setAttribute("stop-color", "#ffffff");
-  }
-  arc.style.filter = "drop-shadow(0 0 8px rgba(255, 255, 255, 0.35))";
+  if (subTag) subTag.textContent = clamped < 40 ? "EXTRACTING" : clamped < 85 ? "INDEXING" : "FINALIZING";
+  if (parseEl) parseEl.textContent = clamped < 40 ? "Scanning…" : "Extracted ✓";
+  if (vecEl) vecEl.textContent = clamped < 50 ? "Pending" : clamped < 92 ? "Embedding…" : "384-dim ✓";
 
   if (clamped >= 100) {
     svgEl.classList.add("hidden");
-    pctEl.classList.add("hidden");
+    if (readoutEl) readoutEl.classList.add("hidden");
     doneEl.classList.remove("hidden");
   } else {
     svgEl.classList.remove("hidden");
-    pctEl.classList.remove("hidden");
+    if (readoutEl) readoutEl.classList.remove("hidden");
     doneEl.classList.add("hidden");
   }
 }
 
 async function runUploadWithProgress(doRequestFn) {
+  const modal = document.getElementById("upload-modal");
+  modal.classList.add("is-loading-screen");
   document.getElementById("modal-input-view").classList.add("hidden");
   document.getElementById("modal-loading-view").classList.remove("hidden");
   setProgressRing(8, "Reading document clauses…");
@@ -1271,6 +1270,7 @@ async function runUploadWithProgress(doRequestFn) {
     }
   } catch (err) {
     clearInterval(ticker);
+    modal.classList.remove("is-loading-screen");
     document.getElementById("modal-loading-view").classList.add("hidden");
     document.getElementById("modal-input-view").classList.remove("hidden");
     const errEl = document.getElementById("modal-err");

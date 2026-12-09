@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=22" />
+  <link rel="stylesheet" href="/static/styles.css?v=23" />
 </head>
 <body>
   <header class="topbar">
@@ -315,23 +315,38 @@
       </div>
 
       <div id="modal-loading-view" class="up-loading hidden">
-        <div class="ring-stage">
-          <svg id="progress-ring-svg" class="ring-svg" viewBox="0 0 140 140">
-            <defs>
-              <linearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <stop id="grad-stop-1" offset="0%" stop-color="#ffffff" />
-                <stop id="grad-stop-2" offset="100%" stop-color="#a1a1aa" />
-              </linearGradient>
-            </defs>
-            <circle class="ring-track" cx="70" cy="70" r="56" />
-            <circle id="ring-arc" class="ring-arc" cx="70" cy="70" r="56" />
-          </svg>
-          <div id="ring-pct" class="ring-pct">0%</div>
+        <div class="orb-stage">
+          <div class="orb-ring orb-ring-outer"></div>
+          <div class="orb-ring orb-ring-mid"></div>
 
-          <div id="done-circle" class="done-circle hidden">
-            <svg viewBox="0 0 24 24" fill="none" stroke="#09090a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="20 6 9 17 4 12" />
+          <div class="orb-callout c-tl">
+            <span class="orb-tag">Ingestion</span>
+            <strong id="orb-stage-parse">Clauses</strong>
+          </div>
+          <div class="orb-callout c-tr">
+            <span class="orb-tag">Embeddings</span>
+            <strong id="orb-stage-vec">384-dim</strong>
+          </div>
+          <div class="orb-callout c-bl">
+            <span class="orb-tag">Storage</span>
+            <strong>policies.rl</strong>
+          </div>
+
+          <div id="orb-core" class="orb-core">
+            <div class="orb-fluid"></div>
+            <svg id="progress-ring-svg" class="ring-svg" viewBox="0 0 220 220">
+              <circle class="ring-track" cx="110" cy="110" r="102" />
+              <circle id="ring-arc" class="ring-arc" cx="110" cy="110" r="102" />
             </svg>
+            <div class="orb-readout">
+              <div id="ring-pct" class="ring-pct">0%</div>
+              <div id="orb-sub-tag" class="orb-sub-tag">COMPILING</div>
+            </div>
+            <div id="done-circle" class="done-circle hidden">
+              <svg viewBox="0 0 24 24" fill="none" stroke="#09090a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="20 6 9 17 4 12" />
+              </svg>
+            </div>
           </div>
         </div>
         <div id="loading-label" class="loading-label">Parsing document clauses…</div>
@@ -356,6 +371,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>
