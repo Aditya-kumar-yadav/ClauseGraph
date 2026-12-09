@@ -931,9 +931,6 @@ function toggleChatPanel(forceState = null) {
   document.body.classList.toggle("chat-open", chatPanelOpen);
   document.getElementById("dock-chat").classList.toggle("active", chatPanelOpen);
   if (chatPanelOpen) {
-    if (!document.getElementById("chat-messages").innerHTML.trim()) {
-      renderChatWelcomeGuide();
-    }
     const inlineIn = document.getElementById("chat-inline-input");
     if (inlineIn) setTimeout(() => inlineIn.focus(), 220);
   }
@@ -968,33 +965,24 @@ function getSuggestedPrompts() {
   return prompts.slice(0, 4);
 }
 
-function renderChatWelcomeGuide() {
-  const box = document.getElementById("chat-messages");
-  if (!box) return;
+function renderChatPresetsPopover() {
+  const pop = document.getElementById("chat-presets-pop");
+  if (!pop) return;
   const prompts = getSuggestedPrompts();
-  box.innerHTML = `
-    <div class="chat-bot-card">
-      <div class="chat-bot-top">
-        <strong style="font-size:12px;color:#fff">Ask ClauseGraph Anything</strong>
-        <span class="fv-ms">Hybrid Cypher + Vector</span>
-      </div>
-      <div class="chat-bot-ans" style="color:#a1a1aa">
-        Ask permission questions, diagnose blocked actions, check conflicts across PDFs &amp; policies, or test "what-if" safeguards. Tap an example to run it live:
-      </div>
-      <div class="chat-guide-grid">
-        ${prompts
-          .map(
-            (p) => `<button class="chat-guide-btn" type="button" data-q="${esc(p.text)}">
-            <small>${esc(p.kind)}</small>
-            <span>${esc(p.text)}</span>
-          </button>`
-          )
-          .join("")}
-      </div>
-    </div>
-  `;
-  box.querySelectorAll(".chat-guide-btn").forEach((btn) => {
-    btn.addEventListener("click", () => runAskQuestion(btn.dataset.q));
+  pop.innerHTML = prompts
+    .map(
+      (p) => `<button class="chat-guide-btn" type="button" data-q="${esc(p.text)}">
+      <small>${esc(p.kind)}</small>
+      <span>${esc(p.text)}</span>
+    </button>`
+    )
+    .join("");
+  pop.querySelectorAll(".chat-guide-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      pop.classList.add("hidden");
+      document.getElementById("btn-chat-presets").classList.remove("active");
+      runAskQuestion(btn.dataset.q);
+    });
   });
 }
 
@@ -1005,8 +993,14 @@ async function runAskQuestion(overrideQuestion = null) {
   if (inlineInput) inlineInput.value = "";
 
   toggleChatPanel(true);
+  const presetsPop = document.getElementById("chat-presets-pop");
+  if (presetsPop) presetsPop.classList.add("hidden");
+  document.getElementById("btn-chat-presets").classList.remove("active");
+
   const box = document.getElementById("chat-messages");
-  if (box.querySelector(".chat-guide-grid")) box.innerHTML = "";
+  box.classList.remove("hidden");
+  document.getElementById("btn-chat-clear").classList.remove("hidden");
+
   const userDiv = document.createElement("div");
   userDiv.className = "chat-msg user";
   userDiv.innerHTML = `<div class="chat-user-bubble">${esc(question)}</div>`;
@@ -1073,7 +1067,7 @@ function appendBotAnswerTurn(data) {
       </div>
       <div class="chat-bot-ans">${esc(data.answer || res.summary || "")}</div>
       ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
-      <div class="fv-tags" style="margin-top:2px">${citesHtml}${vecHtml}</div>
+      <div class="fv-tags" style="margin-top:2px">${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}${citesHtml}${vecHtml}</div>
       ${whatIfBtn}
     </div>
   `;
@@ -1476,11 +1470,9 @@ async function refreshGraphData() {
   const docs = fullGraph.nodes.filter((n) => n.type === "Document");
   document.getElementById("store-badge-text").innerHTML =
     `<strong>${docs.length} docs</strong> <span class="pill-sep">·</span> ${fullGraph.stats.clauses} rules <span class="pill-sep">·</span> <span class="pill-file">policies.rl</span>`;
-  const scopeSub = document.getElementById("chat-scope-sub");
-  if (scopeSub) scopeSub.textContent = `${docs.length} docs · ${fullGraph.stats.clauses} rules`;
-  if (chatPanelOpen && !document.querySelector("#chat-messages .chat-user-bubble")) {
-    renderChatWelcomeGuide();
-  }
+  const capFiles = document.getElementById("btn-cap-files");
+  if (capFiles) capFiles.textContent = `${docs.length} file${docs.length === 1 ? "" : "s"}`;
+  renderChatPresetsPopover();
   const docsTabEl = document.getElementById("dtab-docs");
   if (docsTabEl) docsTabEl.innerHTML = "";
 
@@ -1639,7 +1631,20 @@ async function bootstrap() {
     runAskQuestion(val);
   });
   document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
-  document.getElementById("btn-chat-clear").addEventListener("click", renderChatWelcomeGuide);
+  document.getElementById("btn-chat-clear").addEventListener("click", () => {
+    const box = document.getElementById("chat-messages");
+    box.innerHTML = "";
+    box.classList.add("hidden");
+    document.getElementById("btn-chat-clear").classList.add("hidden");
+  });
+  document.getElementById("btn-chat-presets").addEventListener("click", () => {
+    const pop = document.getElementById("chat-presets-pop");
+    const open = pop.classList.toggle("hidden");
+    document.getElementById("btn-chat-presets").classList.toggle("active", !open);
+    if (!open) renderChatPresetsPopover();
+  });
+  document.getElementById("btn-chat-attach").addEventListener("click", () => setModalOpen(true, "file"));
+  document.getElementById("btn-cap-files").addEventListener("click", () => openDocumentModal());
   document.getElementById("btn-close-drawer").addEventListener("click", closeDrawer);
   document.getElementById("btn-copy-cypher").addEventListener("click", async (e) => {
     const txt = document.getElementById("cypher-box").textContent;
