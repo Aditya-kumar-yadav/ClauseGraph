@@ -65,6 +65,15 @@ def test_api_agent_zero_key_fallback(monkeypatch) -> None:
     assert body["quotes_verified"] is True
 
 
+def test_api_agent_greeting_does_not_hallucinate_conflict() -> None:
+    r = client.post("/api/agent-ask", json={"question": "hlo"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["mode"] == "conversational"
+    assert body["graph_result"] is None
+    assert "ClauseGraph Solver" in body["answer"]
+
+
 def test_covexcode_llm_resolution_defaults(monkeypatch) -> None:
     monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
     monkeypatch.setenv("COVEXCODE_API_KEY", "bx-test-key")

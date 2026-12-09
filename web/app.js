@@ -1054,19 +1054,30 @@ async function runAskQuestion(overrideQuestion = null) {
 function appendBotAnswerTurn(data) {
   const box = document.getElementById("chat-messages");
   if (!box) return;
-  const res = data.graph_result || {};
-  const toneCls = res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict";
-  const labelText =
-    res.verdict === "ALLOWED"
-      ? "Permitted ✓"
-      : res.verdict === "DENIED"
-      ? "Blocked ✕"
-      : "Cross-Doc Conflict ⚠";
+  const res = data.graph_result || null;
+  const hasVerdict = Boolean(res && res.verdict && res.verdict !== "NO_MATCH");
+  const toneCls = !hasVerdict
+    ? ""
+    : res.verdict === "ALLOWED"
+    ? "is-allow"
+    : res.verdict === "DENIED"
+    ? "is-deny"
+    : "is-conflict";
+  const labelText = !hasVerdict
+    ? "Assistant"
+    : res.verdict === "ALLOWED"
+    ? "Permitted ✓"
+    : res.verdict === "DENIED"
+    ? "Blocked ✕"
+    : "Cross-Doc Conflict ⚠";
 
   const stepsHtml = (data.resolution_steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
   const citesHtml = (data.cited_clauses || []).slice(0, 4).map((cid) => `<span class="fv-chip is-rule">${esc(cid)}</span>`).join("");
   const vecHtml = (data.vector_matches || []).slice(0, 2).map((v) => `<span class="fv-chip">${esc(v.id)} · ${Math.round((v.score || 0) * 100)}%</span>`).join("");
-  const missingList = res.missing_conditions || [];
+  const suggestionsHtml = (data.suggestions || [])
+    .map((s) => `<button class="qp-chip chat-suggest-btn" type="button" data-q="${esc(s)}">${esc(s)}</button>`)
+    .join("");
+  const missingList = (res && res.missing_conditions) || [];
   const whatIfBtn =
     missingList.length > 0
       ? `<button class="qp-chip chat-whatif" type="button" data-cond="${esc(missingList[0])}" style="align-self:flex-start;border-color:#635024;color:#ead089">
@@ -1080,18 +1091,26 @@ function appendBotAnswerTurn(data) {
     <div class="chat-bot-row">
       <span class="solver-orb solver-orb-sm" aria-hidden="true"></span>
       <div class="chat-bot-content">
-        <div class="chat-bot-meta">
+        ${
+          hasVerdict
+            ? `<div class="chat-bot-meta">
           <span class="chat-verdict-dot ${toneCls}">${esc(labelText)}</span>
           <span class="fv-ms">${res.latency_ms ?? 0} ms</span>
-        </div>
-        <div class="chat-bot-ans">${esc(data.answer || res.summary || "")}</div>
+        </div>`
+            : ""
+        }
+        <div class="chat-bot-ans">${esc(data.answer || (res && res.summary) || "")}</div>
         ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
-        <div class="fv-tags">${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}${citesHtml}${vecHtml}</div>
+        ${citesHtml || vecHtml || (data.mode === "byo_key_agent" && data.model) ? `<div class="fv-tags">${data.mode === "byo_key_agent" && data.model ? `<span class="fv-chip">${esc(data.model)}</span>` : ""}${citesHtml}${vecHtml}</div>` : ""}
+        ${suggestionsHtml ? `<div class="fv-tags" style="margin-top:4px">${suggestionsHtml}</div>` : ""}
         ${whatIfBtn}
       </div>
     </div>
   `;
   box.appendChild(botDiv);
+  botDiv.querySelectorAll(".chat-suggest-btn").forEach((b) => {
+    b.addEventListener("click", () => runAskQuestion(b.dataset.q));
+  });
   const wi = botDiv.querySelector(".chat-whatif");
   if (wi) {
     wi.addEventListener("click", async () => {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,53 @@ from clausegraph.baseline_vector import vector_search_clauses
 from clausegraph.db import DEFAULT_DB_PATH
 from clausegraph.graph_engine import evaluate_scenario, get_graph_overview
 from clausegraph.llm_client import call_chat_completion, extract_json_block, resolve_llm_config
+
+_GREETING_RE = re.compile(
+    r"^(?:hi+|hlo+|helo+|hello+|hey+|hola|yo|sup|namaste|good\s+(?:morning|afternoon|evening)|"
+    r"how\s+are\s+you|thanks?|thank\s+you|ok(?:ay)?|who\s+are\s+you|help|what\s+can\s+you\s+do|"
+    r"what\s+do\s+you\s+do)[\s!?.]*$",
+    re.IGNORECASE,
+)
+
+
+def _conversational_reply(question: str, overview: dict[str, Any], *, is_greeting: bool) -> dict[str, Any]:
+    docs = [n for n in overview.get("nodes", []) if n.get("type") == "Document"]
+    doc_names = [str(d.get("file_name") or d.get("label") or d.get("id")) for d in docs[:4]]
+    clauses = int(overview.get("stats", {}).get("clauses", 0))
+    doc_list_txt = ", ".join(doc_names) if doc_names else "your Relate store"
+
+    if is_greeting:
+        answer = (
+            f"Hi! I'm the ClauseGraph Solver. I currently have {len(docs)} documents "
+            f"and {clauses} compiled policy rules loaded ({doc_list_txt}). "
+            "Ask me any permission check, conflict audit, or question about an uploaded PDF."
+        )
+    else:
+        answer = (
+            f"I couldn't match \"{question.strip()}\" to a specific actor, action, or rule in {doc_list_txt}. "
+            "Try asking about an actor (Contractor, Vendor, Employee), an action (export PII, access prod DB, use LLM), "
+            "or a requirement from an uploaded file."
+        )
+    return {
+        "mode": "conversational" if is_greeting else "clarification",
+        "provider": "relate",
+        "model": None,
+        "question": question,
+        "inferred_scenario": None,
+        "answer": answer,
+        "resolution_steps": [],
+        "vector_matches": [],
+        "cited_clauses": [],
+        "quotes": [],
+        "citations_verified": True,
+        "quotes_verified": True,
+        "graph_result": None,
+        "suggestions": [
+            "Can a contractor export EU customer PII with manager approval?",
+            "Can a SOC2 vendor keep persistent production DB credentials?",
+            "Can an engineer run a local LLM?",
+        ],
+    }
 
 
 def _infer_scenario_without_key(
@@ -102,6 +150,26 @@ def _infer_scenario_without_key(
     return matched_actor, matched_action, matched_conds
 
 
+def _has_policy_signal(question: str, facets: dict[str, list[str]], clauses_by_id: dict[str, Any]) -> bool:
+    """Return True when the prompt mentions an actor, action, condition, clause ID, or policy intent."""
+    q = question.lower().strip()
+    if len(q) <= 3:
+        return False
+    if any(cid.lower() in q for cid in clauses_by_id):
+        return True
+    policy_words = (
+        "allow", "allowed", "deny", "denied", "ban", "prohibit", "permit", "can ", "could ",
+        "may ", "must", "require", "required", "conflict", "override", "rule", "clause", "policy",
+        "contract", "pdf", "document", "file", "summarize", "summary", "explain", "what does",
+        "contractor", "vendor", "employee", "engineer", "subprocessor", "auditor", "customer", "organization",
+        "pii", "db", "database", "llm", "mfa", "vpn", "soc2", "gdpr", "ciso", "dpa", "encrypt",
+        "incident", "risk", "nist", "telemetry", "subcontract", "safeguard", "approval",
+    )
+    if any(w in q for w in policy_words):
+        return True
+    return any(x.lower() in q for x in (*facets.get("actors", ()), *facets.get("actions", ()), *facets.get("conditions", ())))
+
+
 def _build_resolution_steps(graph_res: dict[str, Any]) -> list[str]:
     """Generate actionable problem-solving next steps from the Relate graph verdict."""
     verdict = graph_res.get("verdict")
@@ -177,10 +245,17 @@ def ask_policy_agent(
         n["id"]: n for n in overview["nodes"] if n["type"] == "Clause"
     }
 
+    q_clean = question.strip()
+    if not q_clean or _GREETING_RE.match(q_clean):
+        return _conversational_reply(question, overview, is_greeting=True)
+
+    has_signal = _has_policy_signal(q_clean, facets, clauses_by_id)
     chosen_provider, resolved_key, chosen_model, base_url = resolve_llm_config(provider, api_key, model)
     vector_hits = vector_search_clauses(question, top_k=5, db_path=db_path)
 
     if not resolved_key:
+        if not has_signal:
+            return _conversational_reply(question, overview, is_greeting=False)
         matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
             question, facets, overview=overview, vector_hits=vector_hits
         )
@@ -289,6 +364,8 @@ def ask_policy_agent(
             "graph_result": graph_res,
         }
     except Exception as exc:
+        if not has_signal:
+            return _conversational_reply(question, overview, is_greeting=False)
         matched_actor, matched_action, matched_conds = _infer_scenario_without_key(
             question, facets, overview=overview, vector_hits=vector_hits
         )
