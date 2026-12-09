@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "clausegraph"
+version = "0.1.0"
+description = "Local-first policy and contract contradiction debugger powered by Relate by Neo4j"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.11"
+dependencies = [
+    "relate-db==1.6.0",
+    "fastapi>=0.115.0",
+    "uvicorn>=0.32.0",
+    "pydantic>=2.9.0",
+    "python-dotenv>=1.0.1",
+    "fastembed>=0.4.0",
+    "neo4j-viz>=1.12.0",
+    "pypdf>=5.0.0",
+    "python-multipart>=0.0.12",
+]
+
+[project.scripts]
+clausegraph = "clausegraph.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
