@@ -27,16 +27,16 @@ const TRAPS = {
 
 const WIRE_COLORS = {
   TRIGGER: "#71717a",
-  OVERRIDES: "#eab308",
-  CONFLICTS_WITH: "#ef4444",
+  OVERRIDES: "#b8933e",
+  CONFLICTS_WITH: "#c94a4a",
   REQUIRES: "#71717a",
-  TRIGGERED_BY: "#eab308",
+  TRIGGERED_BY: "#b8933e",
   UNLESS: "#a1a1aa",
-  EXEMPTS: "#eab308",
-  CAUSE: "#eab308",
-  VERDICT_ALLOW: "#22c55e",
-  VERDICT_DENY: "#ef4444",
-  VERDICT_CONFLICT: "#eab308",
+  EXEMPTS: "#b8933e",
+  CAUSE: "#b8933e",
+  VERDICT_ALLOW: "#3d9e6f",
+  VERDICT_DENY: "#c94a4a",
+  VERDICT_CONFLICT: "#b8933e",
 };
 
 let fullGraph = null;
@@ -302,7 +302,7 @@ function buildScenarioFlowGraph(res, cmp) {
       rows: [
         {
           key: isOn ? "Active" : "Missing",
-          keyStyle: isCausalCond ? "color:#facc15;font-weight:600" : "",
+          keyStyle: isCausalCond ? "color:#d8b15a;font-weight:600" : "",
           type: "toggle",
           condName: cond,
           isOn,
@@ -575,7 +575,7 @@ function updateSidePanels(res, cmp = null) {
   fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict");
   fv.classList.add(res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict");
   const cls = res.verdict === "ALLOWED" ? "nb-allow" : res.verdict === "DENIED" ? "nb-deny" : "nb-req";
-  const rgCol = res.verdict === "ALLOWED" ? "#4ade80" : res.verdict === "DENIED" ? "#f87171" : "#facc15";
+  const rgCol = res.verdict === "ALLOWED" ? "#63c795" : res.verdict === "DENIED" ? "#e06c75" : "#d8b15a";
 
   let cmpLine = "";
   if (cmp) {
