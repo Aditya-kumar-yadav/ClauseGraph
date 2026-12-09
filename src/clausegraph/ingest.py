@@ -244,130 +244,249 @@ def _extract_pdf_pages(raw_bytes: bytes) -> list[tuple[int, str]]:
     return pages
 
 
+_CODE_BULLET_RE = re.compile(
+    r"^\s*(?:[o•\-*]\s+)?([A-Z]{2,6}\.[A-Z]{2,6}-\d{2}|[A-Z]{2,10}-\d+(?:\.\d+)?)\s*[:\-—]\s*(.+)$"
+)
+_NOISE_LINE_RE = re.compile(
+    r"^(?:fig(?:ure)?\.?\s*\d+|table\s+\d+|appendix\s+[a-z0-9]+|https?://|this publication is available|"
+    r"national institute of standards|acknowledgments?|references?|table of contents|[ivxlcdm]+|\d{1,3})\b",
+    re.IGNORECASE,
+)
+_TOC_DOTS_RE = re.compile(r"\.{4,}\s*\d*\s*$")
+_MODAL_VERB_RE = re.compile(
+    r"\b(?:shall|must|should|may|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|allow(?:ed)?|"
+    r"deny|denied|require[sd]?|enforce[sd]?|protect(?:ed)?|encrypt(?:ed)?|restrict(?:ed)?|"
+    r"audit(?:ed)?|monitor(?:ed)?|authorized|established|integrated|performed)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_ALLOW_RE = re.compile(
+    r"\b(?:allow(?:ed)?|permit(?:ted)?|entitled|"
+    r"(?:is|are|be)\s+authorized\s+to|"
+    r"may\s+(?:access|export|use|share|transfer|engage|run|send|process|store|maintain|retain|connect))\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_DENY_RE = re.compile(
+    r"\b(?:deny|denied|prohibit(?:ed)?|forbid(?:den)?|banned|"
+    r"must not|shall not|may not|not permitted|never\s+(?:allow|permit|export|share|store))\b",
+    re.IGNORECASE,
+)
+_STRUCTURED_DIRECTIVE_RE = re.compile(
+    r"\b(?:ALLOW|DENY|REQUIRE)\s+([A-Z][A-Za-z0-9_]+)\s+([A-Z][A-Za-z0-9_]+)\b"
+)
+
+
+def _clean_document_noise(raw_text: str) -> str:
+    """Strip PDF running headers/footers, TOC lines, page numbers, and figure captions."""
+    raw_lines = raw_text.splitlines()
+    freq: dict[str, int] = {}
+    for ln in raw_lines:
+        norm = " ".join(ln.split())
+        if 4 <= len(norm) <= 120:
+            freq[norm] = freq.get(norm, 0) + 1
+
+    cleaned: list[str] = []
+    for ln in raw_lines:
+        s = ln.strip()
+        if not s:
+            cleaned.append("")
+            continue
+        norm = " ".join(s.split())
+        if freq.get(norm, 0) >= 3:
+            continue
+        if _TOC_DOTS_RE.search(s) or _NOISE_LINE_RE.match(s):
+            continue
+        cleaned.append(s)
+    return "\n".join(cleaned)
+
+
+def _extract_structured_code_blocks(cleaned_text: str) -> list[tuple[str, str]]:
+    """Extract structured framework/standard rules like `GV.SC-05: ...` with wrapped continuations."""
+    entries: list[tuple[str, str]] = []
+    current_code: str | None = None
+    buf: list[str] = []
+
+    def flush() -> None:
+        nonlocal current_code, buf
+        if current_code and buf:
+            entries.append((current_code, " ".join(buf).strip()))
+        current_code = None
+        buf = []
+
+    for ln in cleaned_text.splitlines():
+        s = ln.strip()
+        if not s:
+            flush()
+            continue
+        m = _CODE_BULLET_RE.match(s)
+        if m:
+            flush()
+            current_code = m.group(1).strip()
+            buf = [m.group(2).strip()]
+        elif current_code:
+            # Stop if another bullet/heading begins
+            if re.match(r"^(?:[o•\-*]\s+[A-Z]|#{1,3}\s+|\d+\.\s+[A-Z])", s):
+                flush()
+            else:
+                buf.append(s)
+    flush()
+    return entries
+
+
 def parse_freeform_document(
     raw_text: str,
     file_name: str = "uploaded_doc.txt",
     page_num: int | None = None,
 ) -> DocumentSpec:
-    """Heuristically extract policy clauses, actors, actions, and override hints from free-form text/PDF."""
+    """Extract actionable policy rules from Markdown, TXT, PDF, or framework documents without noise."""
     stem = re.sub(r"[^A-Za-z0-9]+", "-", Path(file_name).stem).strip("-").upper() or "DOC"
     doc_id = f"DOC-{stem[:16]}"
-    blocks = [b.strip() for b in re.split(r"\n\s*\n+", raw_text) if len(b.strip()) > 25]
-    if not blocks:
-        blocks = [ln.strip() for ln in raw_text.splitlines() if len(ln.strip()) > 25]
+    cleaned_text = _clean_document_noise(raw_text)
 
     actor_kw = {
-        "Contractor": ("contractor", "freelancer", "external"),
-        "Vendor": ("vendor", "supplier", "provider", "third party", "third-party"),
-        "FullTimeEmployee": ("employee", "staff", "personnel", "workforce"),
-        "Subprocessor": ("subprocessor", "sub-processor"),
-        "Customer": ("customer", "client", "user"),
+        "Contractor": (r"\bcontractors?\b", r"\bfreelancers?\b", r"\bexternal (?:party|staff|developer|personnel)\b"),
+        "Vendor": (r"\bvendors?\b", r"\bsuppliers?\b", r"\bthird[- ]part(?:y|ies)\b", r"\bservice providers?\b"),
+        "FullTimeEmployee": (r"\bemployees?\b", r"\bstaff\b", r"\bpersonnel\b", r"\bworkforce\b", r"\bfulltimeemployee\b"),
+        "Subprocessor": (r"\bsubprocessors?\b", r"\bsub-processors?\b", r"\bdownstream\b"),
+        "EngineeringLead": (r"\bengineeringlead\b", r"\bengineering leads?\b"),
+        "SecurityAuditor": (r"\bsecurityauditor\b", r"\bauditors?\b"),
+        "Customer": (r"\bcustomers?\b", r"\bclients?\b", r"\bindividuals?\b"),
+        "Organization": (r"\borganizations?\b", r"\borganizational\b", r"\benterprise\b"),
     }
     action_kw = {
-        "ExportCustomerPII": ("export", "transfer", "pii", "personal data"),
-        "AccessProdDB": ("database", "credentials", "prod", "system access"),
-        "ShareTelemetryLogs": ("share", "disclose", "telemetry", "logs"),
-        "SubcontractProcessing": ("subcontract", "delegate", "assign"),
-        "UseExternalLLM": ("ai ", "llm", "generative", "model"),
-        "DeployUnencrypted": ("encrypt", "tls", "unencrypted"),
+        "ExportCustomerPII": (r"\bexportcustomerpii\b", r"\bexport(?:ing)?\b", r"\bpii\b", r"\bpersonal data\b", r"\bprivacy risks?\b"),
+        "AccessProdDB": (r"\baccessproddb\b", r"\bdatabases?\b", r"\bcredentials?\b", r"\bprod(?:uction)? db\b", r"\bauthentication\b"),
+        "ShareTelemetryLogs": (r"\bsharetelemetrylogs\b", r"\btelemetry\b", r"\bshare\s+logs?\b"),
+        "SubcontractProcessing": (r"\bsubcontractprocessing\b", r"\bsubcontract(?:ing)?\b", r"\bsupply chains?\b"),
+        "UseExternalLLM": (r"\buseexternalllm\b", r"\bexternal llm\b", r"\bgenerative ai\b", r"\bllm\b"),
+        "DeployUnencrypted": (r"\bdeployunencrypted\b", r"\bunencrypted\b", r"\bencrypt(?:ion|ed)?\b", r"\bconfidentiality\b"),
+        "BypassMFA": (r"\bbypassmfa\b", r"\bbypass mfa\b", r"\bmfa\b", r"\bmulti-factor\b"),
+        "RespondToIncidents": (r"\bincident planning\b", r"\bincident response\b", r"\brecovery activities\b"),
+        "ManageCyberRisk": (r"\bcybersecurity risks?\b", r"\brisk management\b", r"\bassessment\b"),
     }
     cond_kw = {
-        "WrittenCISOApproval": ("ciso", "written approval", "written consent"),
-        "ManagerApproval": ("manager approval", "supervisor"),
-        "DPAExecuted": ("dpa", "data processing agreement"),
-        "AnonymizedDataOnly": ("anonymiz", "de-identif", "redact", "mask"),
-        "SOC2TypeIIValid": ("soc 2", "soc2", "audit report"),
-        "RegionIsEU": ("eu ", "european", "gdpr", "eea"),
-    }
-
-    clauses: list[ClauseSpec] = []
-    # Split on Markdown clause headings if present, otherwise blank lines.
-    if re.search(r"^#{2,3}\s+", raw_text, re.M):
-        blocks = [b.strip() for b in re.split(r"(?=^#{2,3}\s+)", raw_text, flags=re.M) if len(b.strip()) > 15]
-        # Drop pure top-level doc title block if it has no rule prose
-        blocks = [b for b in blocks if not (b.startswith("# ") and "\n##" not in b and len(b.splitlines()) <= 2)]
-    else:
-        blocks = [b.strip() for b in re.split(r"\n\s*\n+", raw_text) if len(b.strip()) > 25]
-    if not blocks:
-        blocks = [ln.strip() for ln in raw_text.splitlines() if len(ln.strip()) > 25]
-
-    actor_kw = {
-        "Contractor": (r"\bcontractor\b", r"\bfreelancer\b", r"\bexternal\b"),
-        "Vendor": (r"\bvendor\b", r"\bsupplier\b", r"\bthird[- ]party\b"),
-        "FullTimeEmployee": (r"\bemployee\b", r"\bstaff\b", r"\bpersonnel\b", r"\bworkforce\b", r"\bfulltimeemployee\b"),
-        "Subprocessor": (r"\bsubprocessor\b", r"\bsub-processor\b"),
-        "EngineeringLead": (r"\bengineeringlead\b", r"\bengineering lead\b"),
-        "SecurityAuditor": (r"\bsecurityauditor\b", r"\bauditor\b"),
-        "Customer": (r"\bcustomer\b", r"\bclient\b"),
-    }
-    action_kw = {
-        "ExportCustomerPII": (r"\bexportcustomerpii\b", r"\bexport\b", r"\bpii\b", r"\bpersonal data\b"),
-        "AccessProdDB": (r"\baccessproddb\b", r"\bdatabase\b", r"\bcredentials\b", r"\bprod db\b"),
-        "ShareTelemetryLogs": (r"\bsharetelemetrylogs\b", r"\btelemetry\b", r"\blogs\b"),
-        "SubcontractProcessing": (r"\bsubcontractprocessing\b", r"\bsubcontract\b"),
-        "UseExternalLLM": (r"\buseexternalllm\b", r"\bexternal llm\b", r"\bllm\b"),
-        "DeployUnencrypted": (r"\bdeployunencrypted\b", r"\bunencrypted\b"),
-        "BypassMFA": (r"\bbypassmfa\b", r"\bbypass mfa\b"),
-    }
-    cond_kw = {
-        "WrittenCISOApproval": (r"\bwrittencisoapproval\b", r"\bciso\b", r"\bwritten approval\b"),
+        "WrittenCISOApproval": (r"\bwrittencisoapproval\b", r"\bciso\b", r"\bwritten approval\b", r"\bwritten consent\b"),
         "ManagerApproval": (r"\bmanagerapproval\b", r"\bmanager approval\b"),
-        "DPAExecuted": (r"\bdpaexecuted\b", r"\bdpa\b", r"\bdata processing agreement\b"),
-        "AnonymizedDataOnly": (r"\banonymizeddataonly\b", r"\banonymiz", r"\bredact", r"\bmasked\b"),
-        "SOC2TypeIIValid": (r"\bsoc2typeiivalid\b", r"\bsoc ?2\b"),
+        "DPAExecuted": (r"\bdpaexecuted\b", r"\bdpa\b", r"\bdata processing agreement\b", r"\bcontracts?\b"),
+        "AnonymizedDataOnly": (r"\banonymizeddataonly\b", r"\banonymiz\w*\b", r"\bredact\w*\b", r"\bmasked\b"),
+        "SOC2TypeIIValid": (r"\bsoc2typeiivalid\b", r"\bsoc ?2\b", r"\bdue diligence\b"),
         "RegionIsEU": (r"\bregioniseu\b", r"\beuropean\b", r"\bgdpr\b", r"\beea\b"),
         "EmergencyIncidentDeclared": (r"\bemergencyincidentdeclared\b", r"\bemergency\b", r"\boutage\b"),
         "ZeroTrustVPN": (r"\bzerotrustvpn\b", r"\bvpn\b"),
     }
 
-    for idx, block in enumerate(blocks[:25], start=1):
+    has_md_clauses = bool(re.search(r"^#{2,3}\s+", raw_text, re.M))
+    code_entries = _extract_structured_code_blocks(cleaned_text) if not has_md_clauses else []
+
+    candidate_items: list[tuple[str | None, str | None, str, int]] = []
+    if has_md_clauses:
+        blocks = [b.strip() for b in re.split(r"(?=^#{2,3}\s+)", raw_text, flags=re.M) if len(b.strip()) > 15]
+        blocks = [b for b in blocks if not (b.startswith("# ") and "\n##" not in b and len(b.splitlines()) <= 2)]
+        for idx, b in enumerate(blocks[:25], start=1):
+            candidate_items.append((None, None, b, idx))
+    elif len(code_entries) >= 3:
+        # Rank structured framework rules so actor/action-bearing rules surface first (cap 18 for fast, clean graphs).
+        scored: list[tuple[int, int, str, str]] = []
+        for idx, (code, body) in enumerate(code_entries, start=1):
+            low = body.lower()
+            a_hits = sum(1 for pats in actor_kw.values() if any(re.search(p, low) for p in pats))
+            act_hits = sum(1 for pats in action_kw.values() if any(re.search(p, low) for p in pats))
+            c_hits = sum(1 for pats in cond_kw.values() if any(re.search(p, low) for p in pats))
+            score = a_hits * 4 + act_hits * 4 + c_hits * 2 + (1 if _MODAL_VERB_RE.search(low) else 0)
+            scored.append((score, idx, code, body))
+        scored.sort(key=lambda t: (-t[0], t[1]))
+        chosen = sorted(scored[:18], key=lambda t: t[1])
+        for _, idx, code, body in chosen:
+            candidate_items.append((code, code, body, idx))
+    else:
+        raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", cleaned_text) if b.strip()]
+        if not raw_blocks:
+            raw_blocks = [ln.strip() for ln in cleaned_text.splitlines() if ln.strip()]
+        filtered_blocks: list[str] = []
+        for blk in raw_blocks:
+            flat = " ".join(blk.split())
+            if _NOISE_LINE_RE.match(flat) or _TOC_DOTS_RE.search(flat):
+                continue
+            has_directive = bool(_STRUCTURED_DIRECTIVE_RE.search(flat) or _EXPLICIT_DENY_RE.search(flat) or _EXPLICIT_ALLOW_RE.search(flat))
+            if len(flat) < 40 and not has_directive:
+                continue
+            if not _MODAL_VERB_RE.search(flat) and not has_directive:
+                continue
+            filtered_blocks.append(blk)
+        # Fallback if all blocks were tiny test lines (keep original non-noise short directive)
+        if not filtered_blocks and raw_blocks:
+            filtered_blocks = [b for b in raw_blocks if not _NOISE_LINE_RE.match(b.strip())][:5]
+        for idx, b in enumerate(filtered_blocks[:18], start=1):
+            candidate_items.append((None, None, b, idx))
+
+    clauses: list[ClauseSpec] = []
+    for preset_id, preset_title, block, idx in candidate_items:
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
         first_line = lines[0] if lines else f"Clause {idx}"
-        body_text = " ".join(lines[1:] if first_line.startswith("#") and len(lines) > 1 else lines)
+        body_text = " ".join(lines[1:] if (not preset_id and first_line.startswith("#") and len(lines) > 1) else lines)
         low = block.lower()
         body_low = body_text.lower()
 
-        heading_match = _CLAUSE_RE.match(first_line)
-        if heading_match:
-            cid = (heading_match.group(1) or heading_match.group(3) or heading_match.group(5) or f"{stem[:6]}-{idx}").strip()
-            heading = (heading_match.group(2) or heading_match.group(4) or heading_match.group(6) or cid).strip()
+        if preset_id:
+            cid = preset_id
+            heading = f"{preset_title}: {' '.join(body_text.split()[:7])}…"
         else:
-            cid = f"{stem[:6]}-{idx}"
-            heading = first_line[:64].strip("# ").strip() or f"Clause {idx}"
+            heading_match = _CLAUSE_RE.match(first_line)
+            if heading_match:
+                cid = (heading_match.group(1) or heading_match.group(3) or heading_match.group(5) or f"{stem[:6]}-{idx}").strip()
+                heading = (heading_match.group(2) or heading_match.group(4) or heading_match.group(6) or cid).strip()
+            else:
+                cid = f"{stem[:6]}-{idx}"
+                heading = first_line[:64].strip("# ").strip() or f"Clause {idx}"
 
-        if any(w in low for w in ("deny", "prohibited", "must not", "shall not", "may not", "forbidden", "never", "banned")):
+        if _EXPLICIT_DENY_RE.search(low):
             effect = "DENY"
-        elif any(w in low for w in ("allow", "may ", "permitted", "allowed", "authorized", "entitled")):
+        elif _EXPLICIT_ALLOW_RE.search(low):
             effect = "ALLOW"
         else:
             effect = "REQUIRE"
 
         actors = [k for k, pats in actor_kw.items() if any(re.search(p, body_low) for p in pats)]
+        for m_dir in _STRUCTURED_DIRECTIVE_RE.finditer(body_text):
+            if m_dir.group(1) not in actors:
+                actors.append(m_dir.group(1))
         for am in _INLINE_APPLIES_RE.findall(body_text):
             for tok in _split_csv(am):
                 if tok and tok not in actors:
                     actors.append(tok)
-        if not actors:
-            actors = ["Employee"]
 
-        actions = [k for k, pats in action_kw.items() if any(re.search(p, body_low) for p in pats)] or ["PerformAction"]
+        actions = [k for k, pats in action_kw.items() if any(re.search(p, body_low) for p in pats)]
+        for m_dir in _STRUCTURED_DIRECTIVE_RE.finditer(body_text):
+            if m_dir.group(2) not in actions:
+                actions.append(m_dir.group(2))
+
+        # Keep informational framework rules on :Document without attaching fake (Employee, PerformAction) clashes.
+        if actors and not actions:
+            actions = ["ManageCyberRisk"] if any(w in body_low for w in ("risk", "govern", "security", "policy")) else []
+        elif actions and not actors:
+            actors = ["Organization"]
+
         requires = [k for k, pats in cond_kw.items() if any(re.search(p, body_low) for p in pats)]
         for rm in _INLINE_REQUIRES_RE.findall(body_text):
             for tok in _split_csv(rm):
                 tok = tok.rstrip(".")
-                if tok and tok not in requires and len(tok.split()) <= 2:
+                if tok and re.match(r"^[A-Z][A-Za-z0-9_]+$", tok) and tok not in requires:
                     requires.append(tok)
 
         unless: list[str] = []
         for um in _INLINE_UNLESS_RE.findall(body_text):
+            um_low = um.lower()
+            if "otherwise noted" in um_low or "specifically noted" in um_low or "expressly" in um_low:
+                continue
+            for ck, pats in cond_kw.items():
+                if any(re.search(p, um_low) for p in pats) and ck not in unless:
+                    unless.append(ck)
             for tok in _split_csv(um):
                 tok = tok.rstrip(".")
-                if tok and len(tok.split()) <= 2 and tok not in unless:
+                if tok and re.match(r"^[A-Z][A-Za-z0-9_]+$", tok) and tok not in unless:
                     unless.append(tok)
 
         ov_targets: list[str] = []
         for ov_group in _INLINE_OVERRIDE_RE.findall(body_text):
-            # Stop before next inline keyword like REQUIRES / UNLESS / APPLIES
             ov_chunk = re.split(r"\b(?:requires|unless|applies)\b", ov_group, maxsplit=1, flags=re.IGNORECASE)[0]
             for tok in re.split(r"[,&\s]+|\band\b", ov_chunk, flags=re.IGNORECASE):
                 cleaned = tok.strip("[]()., ")

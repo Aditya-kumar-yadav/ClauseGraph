@@ -109,7 +109,25 @@ function buildScenarioFlowGraph(res, cmp) {
   const wires = [];
 
   const facets = fullGraph.facets;
-  const activeClauses = res.active_clauses || [];
+  const rawClauses = res.active_clauses || [];
+  const MAX_CANVAS_CLAUSES = 6;
+  const ovSet = new Set();
+  (res.override_chain || []).forEach((o) => {
+    ovSet.add(o.from);
+    ovSet.add(o.to);
+  });
+  const winSet = new Set((res.winning_clauses || []).map((c) => c.id));
+  const prioritized = [...rawClauses].sort((a, b) => {
+    const score = (c) =>
+      (winSet.has(c.id) ? 1000 : 0) +
+      (ovSet.has(c.id) ? 500 : 0) +
+      (c.effect === "DENY" ? 100 : 0) +
+      (c.priority || 0);
+    return score(b) - score(a);
+  });
+  const activeClauses = prioritized.slice(0, MAX_CANVAS_CLAUSES);
+  const hiddenClauseCount = Math.max(0, rawClauses.length - activeClauses.length);
+  const shownIds = new Set(activeClauses.map((c) => c.id));
   const isDenied = res.verdict === "DENIED";
   const isConflict = res.verdict === "AMBIGUOUS_CONFLICT";
   const isBlocked = isDenied || isConflict;
@@ -251,10 +269,10 @@ function buildScenarioFlowGraph(res, cmp) {
     });
   });
 
-  // Conflict wires if surviving clauses disagree
+  // Conflict wires if surviving clauses disagree (capped cleanly to avoid wire clutter)
   if (res.verdict === "AMBIGUOUS_CONFLICT" && (res.winning_clauses || []).length >= 2) {
-    const denies = res.winning_clauses.filter((c) => c.effect === "DENY");
-    const allows = res.winning_clauses.filter((c) => c.effect !== "DENY");
+    const denies = res.winning_clauses.filter((c) => c.effect === "DENY" && shownIds.has(c.id)).slice(0, 2);
+    const allows = res.winning_clauses.filter((c) => c.effect !== "DENY" && shownIds.has(c.id)).slice(0, 2);
     denies.forEach((d) =>
       allows.forEach((a) =>
         wires.push({
@@ -356,10 +374,18 @@ function buildScenarioFlowGraph(res, cmp) {
   const vTone = isDenied ? "tone-deny" : isConflict ? "tone-cause" : res.verdict === "ALLOWED" ? "tone-allow" : "";
   const vecTop = cmp && cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
 
+  const verdictBadge = res.verdict === "AMBIGUOUS_CONFLICT" ? "CONFLICT" : res.verdict;
   const verdictRows = [
     { key: "Verdict", value: res.verdict, valClass: vCol, inPort: "in-verdict", portColor: isDenied ? "p-red" : isConflict ? "p-amber" : "p-green" },
     { key: "Latency", value: `${res.latency_ms} ms`, valClass: "v-muted" },
   ];
+  if (hiddenClauseCount > 0) {
+    verdictRows.push({
+      key: "Scope",
+      value: `+${hiddenClauseCount} more in Evidence`,
+      valClass: "v-amber",
+    });
+  }
   if (cmp) {
     verdictRows.push({
       key: "Vector RAG",
@@ -377,22 +403,24 @@ function buildScenarioFlowGraph(res, cmp) {
     y: 165,
     headerIcon: NODE_ICONS.verdict,
     headerTitle: "Relate Graph Output",
-    badge: res.verdict,
+    badge: verdictBadge,
     badgeClass: vCls,
     rows: verdictRows,
   });
 
-  // Connect winning clause(s) -> verdict card
-  (res.winning_clauses || []).forEach((w) => {
-    wires.push({
-      from: `out-${w.id}`,
-      to: "in-verdict",
-      label: "RESOLVES",
-      color: res.verdict === "ALLOWED" ? WIRE_COLORS.VERDICT_ALLOW : res.verdict === "DENIED" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_CONFLICT,
-      kind: res.verdict === "AMBIGUOUS_CONFLICT" ? "conflict" : "normal",
-      reason: res.summary,
+  // Connect displayed winning clause(s) -> verdict card
+  (res.winning_clauses || [])
+    .filter((w) => shownIds.has(w.id))
+    .forEach((w) => {
+      wires.push({
+        from: `out-${w.id}`,
+        to: "in-verdict",
+        label: "RESOLVES",
+        color: res.verdict === "ALLOWED" ? WIRE_COLORS.VERDICT_ALLOW : res.verdict === "DENIED" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_CONFLICT,
+        kind: res.verdict === "AMBIGUOUS_CONFLICT" ? "conflict" : "normal",
+        reason: res.summary,
+      });
     });
-  });
 
   return { nodes, wires };
 }
@@ -586,13 +614,19 @@ function updateSidePanels(res, cmp = null) {
     </div>`;
   }
 
+  const rawSummary = String(res.summary || "");
+  const shortSummary = rawSummary.length > 180 ? rawSummary.slice(0, 177) + "…" : rawSummary;
+  const extraCount = Math.max(0, (res.active_clauses || []).length - 6);
+  const extraPill = extraCount > 0 ? `<span class="nc-badge nb-cause">+${extraCount} more clauses</span>` : "";
+
   fv.innerHTML = `
     <div class="fv-top">
       <span class="fv-pill ${cls}">${esc(res.verdict)}</span>
       <span class="mono-sm">${res.latency_ms} ms</span>
+      ${extraPill}
       <button id="btn-verdict-quotes" class="mini-btn" type="button" style="margin-left:auto;padding:2px 8px;font-size:10.5px">Evidence &amp; Quotes →</button>
     </div>
-    <div style="font-size:12px;font-weight:500">${esc(res.summary)}</div>
+    <div style="font-size:12px;font-weight:500">${esc(shortSummary)}</div>
     ${cmpLine}
   `;
   const evBtn = document.getElementById("btn-verdict-quotes");

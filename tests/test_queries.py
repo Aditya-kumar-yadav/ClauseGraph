@@ -13,7 +13,7 @@ from clausegraph.graph_engine import (
     get_graph_overview,
     scan_conflicts_and_cycles,
 )
-from clausegraph.ingest import build_store
+from clausegraph.ingest import build_store, parse_freeform_document
 
 
 def test_persistent_store_loads_without_ingest() -> None:
@@ -135,3 +135,32 @@ Developers may run local builds cleanly.
     assert stats["clauses"] == 1
     verdict = evaluate_scenario("Developer", "RunBuild", [], db_path=out_db)
     assert verdict["verdict"] == "ALLOWED"
+
+
+def test_freeform_noise_filtering_and_structured_rules() -> None:
+    noisy_doc = """National Institute of Standards and Technology
+NIST CSWP 29 The NIST Cybersecurity Framework (CSF) 2.0
+February 26, 2024
+
+1. Overview ........................................................ 1
+Fig. 1. CSF Core Functions and Categories
+
+National Institute of Standards and Technology
+NIST CSWP 29 The NIST Cybersecurity Framework (CSF) 2.0
+
+National Institute of Standards and Technology
+NIST CSWP 29 The NIST Cybersecurity Framework (CSF) 2.0
+
+o GV.SC-05: Requirements to address cybersecurity risks in supply chains are established and integrated into contracts with third parties unless otherwise noted.
+o GV.SC-08: Relevant suppliers and other third parties are included in incident planning and recovery activities.
+o PR.AA-01: Identities and credentials for authorized users are managed by the organization.
+Short line.
+"""
+    parsed = parse_freeform_document(noisy_doc, file_name="NIST.CSWP.29.pdf", page_num=1)
+    ids = [c.id for c in parsed.clauses]
+    assert ids == ["GV.SC-05", "GV.SC-08", "PR.AA-01"]
+    assert all("PerformAction" not in c.actions for c in parsed.clauses)
+    assert all("Employee" not in c.actors for c in parsed.clauses)
+    assert parsed.clauses[0].unless == []
+    assert "DPAExecuted" in parsed.clauses[0].requires
+    assert parsed.clauses[2].effect == "REQUIRE"

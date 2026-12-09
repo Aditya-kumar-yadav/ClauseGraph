@@ -618,7 +618,7 @@ textarea:focus, input:focus, select:focus { outline: none; border-color: #ffffff
 .node-card:hover { border-color: var(--node-border-hi); }
 .node-card.selected { border-color: #ffffff; }
 .node-card.compact-card { width: 214px; }
-.node-card.verdict-card { width: 248px; }
+.node-card.verdict-card { width: 274px; }
 .node-card.tone-deny {
   background: #141011;
   border-color: #9e3b3e;

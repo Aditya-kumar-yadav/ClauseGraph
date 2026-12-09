@@ -145,14 +145,15 @@ def api_import_policy(req: ImportPolicyRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"Failed to compile policy: {exc}") from exc
     _BENCHMARK_CACHE = None
     doc = load_policy_packs([target])[0]
-    first_clause = doc.clauses[0] if doc.clauses else None
+    actionable = [c for c in doc.clauses if c.actors and c.actions]
+    first_clause = next((c for c in actionable if c.requires or c.overrides), actionable[0] if actionable else None)
     focus = (
         {
             "actor": first_clause.actors[0],
             "action": first_clause.actions[0],
             "conditions": first_clause.requires or first_clause.when,
         }
-        if first_clause and first_clause.actors and first_clause.actions
+        if first_clause
         else None
     )
     preview_text = "\n\n".join(f"[{c.id}] {c.title}\n{c.text}" for c in doc.clauses[:6])[:1600]
@@ -189,14 +190,15 @@ async def api_upload_file(
         raise HTTPException(status_code=400, detail=f"Could not parse '{safe_name}': {exc}") from exc
     _BENCHMARK_CACHE = None
     doc = load_policy_packs([target])[0]
-    first_clause = doc.clauses[0] if doc.clauses else None
+    actionable = [c for c in doc.clauses if c.actors and c.actions]
+    first_clause = next((c for c in actionable if c.requires or c.overrides), actionable[0] if actionable else None)
     focus = (
         {
             "actor": first_clause.actors[0],
             "action": first_clause.actions[0],
             "conditions": first_clause.requires or first_clause.when,
         }
-        if first_clause and first_clause.actors and first_clause.actions
+        if first_clause
         else None
     )
     preview_text = "\n\n".join(f"[{c.id}] {c.title}\n{c.text}" for c in doc.clauses[:6])[:1600]
