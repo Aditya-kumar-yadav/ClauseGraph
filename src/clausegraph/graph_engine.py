@@ -947,30 +947,65 @@ def export_viz_html(
           return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.16)";
         }})
         .linkWidth((link) => (highlightLinks.has(link) ? 2.3 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.8 : 0.8))
-        .linkDirectionalParticles((link) => (highlightLinks.has(link) ? 4 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 3 : 0))
+        .linkDirectionalParticles((link) => {{
+          const active = hoverNode || selectedNode;
+          if (active) return highlightLinks.has(link) ? 4 : 0;
+          return (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 3 : 0;
+        }})
         .linkDirectionalParticleSpeed((link) => (highlightLinks.has(link) ? 0.0085 : 0.006))
         .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 3.2 : 2.3))
         .linkDirectionalParticleColor((link) => (link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#f8fafc"))
-        .linkCanvasObjectMode((link) => (hoverLink === link || (highlightLinks.has(link) && (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH")) ? "after" : undefined))
+        .linkCanvasObjectMode((link) => (highlightLinks.has(link) || hoverLink === link ? "after" : undefined))
         .linkCanvasObject((link, ctx, globalScale) => {{
-          if (hoverLink !== link && !(highlightLinks.has(link) && (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH"))) return;
+          if (!highlightLinks.has(link) && hoverLink !== link) return;
           const s = link.source;
           const t = link.target;
           if (!s || !t || s.x == null || t.x == null) return;
-          const mx = (s.x + t.x) / 2;
-          const my = (s.y + t.y) / 2;
-          const fontSize = Math.max(5, Math.min(10, 9.5 / Math.sqrt(globalScale)));
+          const dx = t.x - s.x;
+          const dy = t.y - s.y;
+          const len = Math.hypot(dx, dy) || 1;
+          // Draw crisp sleek directional chevron along link toward target (accounting for curvature 0.22)
+          const cp = link.__controlPoints;
+          const mx = cp && cp.length >= 2
+            ? 0.25 * s.x + 0.5 * cp[0] + 0.25 * t.x
+            : (s.x + t.x) / 2;
+          const my = cp && cp.length >= 2
+            ? 0.25 * s.y + 0.5 * cp[1] + 0.25 * t.y
+            : (s.y + t.y) / 2;
+          const angle = Math.atan2(dy, dx);
+          const sz = Math.max(3.8, Math.min(7, 6.2 / Math.sqrt(globalScale)));
+          const chevCol = link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#ffffff";
+
           ctx.save();
-          ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
-          const edgeLbl = link.type + " ›";
-          const tw = ctx.measureText(edgeLbl).width;
-          ctx.fillStyle = "#08090c";
-          ctx.fillRect(mx - tw / 2 - 4, my - fontSize / 2 - 2, tw + 8, fontSize + 4);
-          ctx.fillStyle = link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#ffffff";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(edgeLbl, mx, my);
+          ctx.translate(mx, my);
+          ctx.rotate(angle);
+          ctx.beginPath();
+          ctx.moveTo(-sz * 0.75, -sz * 0.65);
+          ctx.lineTo(sz * 0.55, 0);
+          ctx.lineTo(-sz * 0.75, sz * 0.65);
+          ctx.strokeStyle = chevCol;
+          ctx.lineWidth = Math.max(1.2, 1.8 / Math.sqrt(globalScale));
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
+          ctx.stroke();
           ctx.restore();
+
+          if (hoverLink === link || (highlightLinks.has(link) && (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH"))) {{
+            const lx = mx;
+            const ly = my - 11 / Math.sqrt(globalScale);
+            const fontSize = Math.max(5, Math.min(10, 9.5 / Math.sqrt(globalScale)));
+            ctx.save();
+            ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
+            const edgeLbl = link.type;
+            const tw = ctx.measureText(edgeLbl).width;
+            ctx.fillStyle = "#08090c";
+            ctx.fillRect(lx - tw / 2 - 4, ly - fontSize / 2 - 2, tw + 8, fontSize + 4);
+            ctx.fillStyle = chevCol;
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(edgeLbl, lx, ly);
+            ctx.restore();
+          }}
         }})
         .onLinkHover((link) => {{
           hoverLink = link || null;
