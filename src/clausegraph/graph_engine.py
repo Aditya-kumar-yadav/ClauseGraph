@@ -549,6 +549,7 @@ def export_viz_html(
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <script src="https://unpkg.com/d3-force@3/dist/d3-force.min.js"></script>
   <script src="https://unpkg.com/force-graph"></script>
   <style>
     * {{ box-sizing: border-box; }}
@@ -723,7 +724,7 @@ def export_viz_html(
       }}
     }}
 
-    function filterGraph(mode) {{
+    function prepareGraphData(mode) {{
       let nodes = RAW.nodes;
       let edges = RAW.edges;
       if (mode === "clauses") {{
@@ -736,8 +737,32 @@ def export_viz_html(
         edges.forEach((e) => {{ ids.add(e.source); ids.add(e.target); }});
         nodes = RAW.nodes.filter((n) => ids.has(n.id));
       }}
+
+      const highSignalIds = new Set(
+        nodes
+          .filter((n) => n.type === "Document" || n.type === "Actor" || (n.type === "Clause" && n.effect === "DENY"))
+          .map((n) => n.id)
+      );
+      edges.forEach((e) => {{
+        if (e.type === "OVERRIDES" || e.type === "CONFLICTS_WITH") {{
+          highSignalIds.add(e.source);
+          highSignalIds.add(e.target);
+        }}
+      }});
+
+      const clonedNodes = nodes.map((n) => ({{ ...n, isHighSignal: highSignalIds.has(n.id) }}));
+      const docNodes = clonedNodes.filter((n) => n.type === "Document");
+      if (docNodes.length >= 2) {{
+        const ringR = 270;
+        docNodes.forEach((doc, i) => {{
+          const angle = (2 * Math.PI * i) / docNodes.length - Math.PI / 2;
+          doc.fx = Math.cos(angle) * ringR;
+          doc.fy = Math.sin(angle) * ringR;
+        }});
+      }}
+
       return {{
-        nodes: nodes.map((n) => ({{ ...n }})),
+        nodes: clonedNodes,
         links: edges.map((e) => ({{ source: e.source, target: e.target, type: e.type || "FLOW" }})),
       }};
     }}
@@ -785,74 +810,88 @@ def export_viz_html(
     if (typeof ForceGraph !== "undefined") {{
       Graph = ForceGraph()(wrap)
         .backgroundColor("#08090c")
-        .graphData(filterGraph("all"))
-        .nodeRelSize(7)
-        .d3AlphaDecay(0.028)
-        .d3VelocityDecay(0.32)
-        .cooldownTicks(140)
+        .graphData(prepareGraphData("all"))
+        .nodeRelSize(6)
+        .d3AlphaDecay(0.035)
+        .d3VelocityDecay(0.4)
+        .cooldownTicks(150)
         .nodeCanvasObject((node, ctx, globalScale) => {{
-          const label = node.type === "Document" ? (node.file_name || node.id) : node.id;
-          const fontSize = Math.max(4.5, Math.min(12, 11.5 / Math.sqrt(globalScale)));
-          const color = getNodeColor(node);
+          const isHub = node.type === "Document" || node.type === "Actor";
           const active = hoverNode || selectedNode;
-          const isFocused = active && active.id === node.id;
-          const isNeighbor = active && neighbors.has(node.id);
-          const isDimmed = active && !isFocused && !isNeighbor;
+          const isNeighbor = active ? (active.id === node.id || neighbors.has(node.id)) : false;
+          const isHighSignal = active ? isNeighbor : Boolean(node.isHighSignal);
+          const color = getNodeColor(node);
+          const dotRadius = node.type === "Document" ? 8 : isHub ? 6 : 4.2;
 
-          const r = node.type === "Document" ? 8.5 : node.type === "Clause" ? 6.5 : 5.5;
           ctx.save();
-          ctx.globalAlpha = isDimmed ? 0.14 : 1;
+          ctx.globalAlpha = active ? (isNeighbor ? 1 : 0.12) : (isHighSignal ? 0.95 : 0.28);
 
-          // Subtle glowing node core
+          // Glowing orb core for hubs & high-signal nodes
           ctx.beginPath();
-          ctx.arc(node.x, node.y, r, 0, 2 * Math.PI);
+          ctx.arc(node.x, node.y, dotRadius, 0, 2 * Math.PI);
           ctx.fillStyle = color;
-          ctx.shadowColor = color;
-          ctx.shadowBlur = isFocused ? 22 : 10;
+          if (isHighSignal) {{
+            ctx.shadowColor = color;
+            ctx.shadowBlur = active && active.id === node.id ? 20 : 10;
+          }}
           ctx.fill();
-
-          // Dark pill badge with colored outline
           ctx.shadowBlur = 0;
-          ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
-          const textWidth = ctx.measureText(label).width;
-          const padX = 5 / Math.max(0.65, Math.sqrt(globalScale));
-          const padY = 2.5 / Math.max(0.65, Math.sqrt(globalScale));
-          const boxW = textWidth + padX * 2;
-          const boxH = fontSize + padY * 2;
-          const boxY = node.y + r + 3.5;
 
-          ctx.fillStyle = isFocused ? "rgba(24, 26, 34, 0.96)" : "rgba(13, 14, 18, 0.88)";
-          ctx.strokeStyle = isFocused ? "#ffffff" : color;
-          ctx.lineWidth = (isFocused ? 1.5 : 0.9) / Math.max(0.65, globalScale);
-          drawRoundRect(ctx, node.x - boxW / 2, boxY, boxW, boxH, 4 / Math.max(0.65, globalScale));
-          ctx.fill();
-          ctx.stroke();
+          // Semantic Zoom: Hubs & hovered neighbors always show labels; clauses reveal >1.35x; all leaves >2.05x
+          const showLabel =
+            isHub ||
+            (active && isNeighbor) ||
+            (globalScale > 1.35 && isHighSignal) ||
+            globalScale > 2.05;
 
-          ctx.fillStyle = "#f8fafc";
-          ctx.textAlign = "center";
-          ctx.textBaseline = "middle";
-          ctx.fillText(label, node.x, boxY + boxH / 2);
+          if (showLabel) {{
+            const rawLabel = node.type === "Document" ? (node.file_name || node.id) : node.id;
+            const label = rawLabel.length > 22 ? rawLabel.slice(0, 20) + "…" : rawLabel;
+            const fontSize = Math.max(4.5, (isHub ? 11.5 : 10) / Math.sqrt(globalScale));
+
+            ctx.font = (isHub ? "700 " : "500 ") + fontSize + "px 'Geist Mono', monospace";
+            const textWidth = ctx.measureText(label).width;
+            const scaleNorm = Math.max(0.65, Math.sqrt(globalScale));
+            const padX = 5.5 / scaleNorm;
+            const padY = 2.5 / scaleNorm;
+            const boxW = textWidth + padX * 2;
+            const boxH = fontSize + padY * 2;
+            const boxY = node.y + dotRadius + 3.5 / scaleNorm;
+
+            ctx.fillStyle = active && active.id === node.id ? "rgba(24, 26, 34, 0.96)" : "rgba(10, 12, 16, 0.92)";
+            ctx.strokeStyle = active && active.id === node.id ? "#ffffff" : isHub ? color : "rgba(148, 163, 184, 0.38)";
+            ctx.lineWidth = (isHub ? 1.2 : 0.85) / Math.max(0.65, globalScale);
+            drawRoundRect(ctx, node.x - boxW / 2, boxY, boxW, boxH, 4 / scaleNorm);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = "#f8fafc";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(label, node.x, boxY + boxH / 2);
+          }}
+
           ctx.restore();
         }})
         .nodePointerAreaPaint((node, color, ctx) => {{
           ctx.fillStyle = color;
           ctx.beginPath();
-          ctx.arc(node.x, node.y, 16, 0, 2 * Math.PI);
+          ctx.arc(node.x, node.y, 15, 0, 2 * Math.PI);
           ctx.fill();
         }})
-        .linkCurvature(0.18)
+        .linkCurvature(0.22)
         .linkColor((link) => {{
           const active = hoverNode || selectedNode;
-          if (active && !highlightLinks.has(link)) return "rgba(148, 163, 184, 0.06)";
+          if (active && !highlightLinks.has(link)) return "rgba(148, 163, 184, 0.04)";
           if (link.type === "OVERRIDES") return "#f59e0b";
           if (link.type === "CONFLICTS_WITH") return "#ef4444";
-          if (link.type === "SATISFIES") return "#06b6d4";
-          return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.28)";
+          if (link.type === "SATISFIES") return "rgba(6, 182, 212, 0.45)";
+          return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.16)";
         }})
-        .linkWidth((link) => (highlightLinks.has(link) ? 2.2 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.6 : 0.9))
+        .linkWidth((link) => (highlightLinks.has(link) ? 2.3 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.8 : 0.8))
         .linkDirectionalParticles((link) => (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" || highlightLinks.has(link) ? 3 : 0))
-        .linkDirectionalParticleSpeed(0.0055)
-        .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 3 : 2.3))
+        .linkDirectionalParticleSpeed(0.006)
+        .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 2.8 : 2.3))
         .linkCanvasObjectMode((link) => (highlightLinks.has(link) ? "after" : undefined))
         .linkCanvasObject((link, ctx, globalScale) => {{
           if (!highlightLinks.has(link)) return;
@@ -883,7 +922,7 @@ def export_viz_html(
           refreshHighlights(node);
           updateProvenance(node);
           Graph.centerAt(node.x, node.y, 600);
-          Graph.zoom(2.15, 600);
+          Graph.zoom(2.35, 600);
         }})
         .onBackgroundClick(() => {{
           selectedNode = null;
@@ -891,9 +930,12 @@ def export_viz_html(
           updateProvenance(null);
         }});
 
-      Graph.d3Force("charge").strength(-220);
-      Graph.d3Force("link").distance(82);
-      setTimeout(() => Graph.zoomToFit(550, 48), 550);
+      Graph.d3Force("charge").strength(-260);
+      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 115 : 68));
+      if (typeof d3 !== "undefined" && d3.forceCollide) {{
+        Graph.d3Force("collide", d3.forceCollide(26));
+      }}
+      setTimeout(() => Graph.zoomToFit(500, 64), 480);
     }} else {{
       document.getElementById("inspector").textContent = "ForceGraph CDN unavailable offline — open main ClauseGraph Workspace to inspect rules.";
     }}
@@ -931,7 +973,7 @@ def export_viz_html(
         selectedNode = null;
         refreshHighlights(null);
         updateProvenance(null);
-        Graph.graphData(filterGraph(btn.dataset.filter));
+        Graph.graphData(prepareGraphData(btn.dataset.filter));
         setTimeout(() => Graph.zoomToFit(500, 48), 420);
       }});
     }});
