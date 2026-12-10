@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: clausegraph
+    runtime: python
+    plan: free
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt && pip install --no-deps -e .
+    startCommand: uvicorn clausegraph.server:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: CLAUSEGRAPH_LLM_PROVIDER
+        value: covexcode
+      - key: COVEXCODE_ENDPOINT
+        value: https://llm.covexcode.com/v1
+      - key: COVEXCODE_MODEL
+        value: deepseek-v4-flash
+      - key: COVEXCODE_API_KEY
+        sync: false
+      - key: CLAUSEGRAPH_MAX_PDF_PAGES
+        value: "50"
+      - key: CLAUSEGRAPH_MAX_UPLOAD_BYTES
+        value: "5242880"

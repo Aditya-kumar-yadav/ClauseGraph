@@ -665,6 +665,7 @@ def export_viz_html(
       <button class="btn active" data-filter="all">All Nodes</button>
       <button class="btn" data-filter="clauses">Docs &amp; Clauses</button>
       <button class="btn" data-filter="overrides">Overrides Only</button>
+      <button class="btn active" id="btn-node-style" title="Toggle Card / Dot nodes">Style: Cards</button>
       <button class="btn" id="btn-zin" title="Zoom In">+</button>
       <button class="btn" id="btn-zout" title="Zoom Out">−</button>
       <button class="btn" id="btn-fit">Fit</button>
@@ -805,18 +806,20 @@ def export_viz_html(
       }}
     }}
 
+    let nodeStyleMode = "cards";
     function createCollisionForce() {{
       let forceNodes = [];
       function force(alpha) {{
         const strength = 0.8 * alpha;
+        const isCards = nodeStyleMode === "cards";
         for (let i = 0; i < forceNodes.length; i++) {{
           const a = forceNodes[i];
-          const rxA = a.type === "Document" ? 68 : 48;
-          const ryA = 25;
+          const rxA = isCards ? 82 : (a.type === "Document" ? 68 : 48);
+          const ryA = isCards ? 31 : 25;
           for (let j = i + 1; j < forceNodes.length; j++) {{
             const b = forceNodes[j];
-            const rxB = b.type === "Document" ? 68 : 48;
-            const ryB = 25;
+            const rxB = isCards ? 82 : (b.type === "Document" ? 68 : 48);
+            const ryB = isCards ? 31 : 25;
             const minX = rxA + rxB;
             const minY = ryA + ryB;
             let dx = (b.x || 0) - (a.x || 0);
@@ -884,10 +887,76 @@ def export_viz_html(
           const isFocused = active && active.id === node.id;
           const isDimmed = active && !isNeighbor;
           const color = getNodeColor(node);
-          const dotRadius = node.type === "Document" ? 8 : isHub ? 6.5 : 5.5;
 
           ctx.save();
           ctx.globalAlpha = isDimmed ? 0.16 : 1;
+
+          if (nodeStyleMode === "cards") {{
+            const w = node.type === "Document" ? 136 : 124;
+            const h = 42;
+            const x = node.x - w / 2;
+            const y = node.y - h / 2;
+            const rad = 7;
+
+            // Card outer shell
+            ctx.fillStyle = isFocused ? "#12141b" : "#0b0c10";
+            ctx.strokeStyle = isFocused ? "#ffffff" : (isNeighbor ? color : "#262936");
+            ctx.lineWidth = (isFocused ? 1.7 : 1.0) / Math.max(0.6, globalScale);
+            drawRoundRect(ctx, x, y, w, h, rad);
+            ctx.fill();
+            ctx.stroke();
+
+            // Header bar
+            ctx.fillStyle = "#14161e";
+            drawRoundRect(ctx, x + 0.5, y + 0.5, w - 1, 18, rad);
+            ctx.fill();
+            ctx.fillRect(x + 0.5, y + 11, w - 1, 7.5);
+
+            // Header divider
+            ctx.strokeStyle = "#222531";
+            ctx.lineWidth = 0.8 / Math.max(0.6, globalScale);
+            ctx.beginPath();
+            ctx.moveTo(x, y + 18.5);
+            ctx.lineTo(x + w, y + 18.5);
+            ctx.stroke();
+
+            // Left status dot
+            ctx.beginPath();
+            ctx.arc(x + 9, y + 9.5, 2.6, 0, 2 * Math.PI);
+            ctx.fillStyle = color;
+            ctx.fill();
+
+            // Node ID in header
+            const rawId = node.type === "Document" ? (node.file_name || node.id) : node.id;
+            const idTxt = rawId.length > 13 ? rawId.slice(0, 12) + "…" : rawId;
+            ctx.font = "600 7.2px 'Geist Mono', monospace";
+            ctx.fillStyle = "#f4f4f5";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(idTxt, x + 15, y + 9.8);
+
+            // Right micro-badge
+            const tag = node.type === "Clause" ? (node.effect || "REQ").slice(0, 5) : node.type.slice(0, 4).toUpperCase();
+            ctx.font = "700 5.6px 'Geist Mono', monospace";
+            ctx.fillStyle = color;
+            ctx.textAlign = "right";
+            ctx.fillText(tag, x + w - 7, y + 9.8);
+
+            // Body tray subtitle
+            const sub = node.type === "Clause"
+              ? ((node.file_name || "").replace(/\\.(md|pdf|txt)$/i, "") + (node.line_ref ? ":" + node.line_ref : ""))
+              : (node.type + " Node");
+            const subTxt = sub.length > 21 ? sub.slice(0, 19) + "…" : sub;
+            ctx.font = "500 6.3px 'Geist Mono', monospace";
+            ctx.fillStyle = "#8e93a2";
+            ctx.textAlign = "left";
+            ctx.fillText(subTxt, x + 8, y + 30.5);
+
+            ctx.restore();
+            return;
+          }}
+
+          const dotRadius = node.type === "Document" ? 8 : isHub ? 6.5 : 5.5;
 
           // Sharp, zero-blur node core
           ctx.beginPath();
@@ -933,9 +1002,15 @@ def export_viz_html(
         .nodePointerAreaPaint((node, color, ctx) => {{
           if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) return;
           ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.arc(node.x, node.y, 15, 0, 2 * Math.PI);
-          ctx.fill();
+          if (nodeStyleMode === "cards") {{
+            const w = node.type === "Document" ? 136 : 124;
+            const h = 42;
+            ctx.fillRect(node.x - w / 2, node.y - h / 2, w, h);
+          }} else {{
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, 15, 0, 2 * Math.PI);
+            ctx.fill();
+          }}
         }})
         .linkCurvature(0.22)
         .linkColor((link) => {{
@@ -1007,9 +1082,11 @@ def export_viz_html(
           wrap.style.cursor = link ? "pointer" : (hoverNode ? "pointer" : "grab");
         }})
         .onNodeHover((node) => {{
-          if (!selectedNode) refreshHighlights(node);
           wrap.style.cursor = node ? "pointer" : "grab";
-          if (node) updateProvenance(node);
+          if (selectedNode) return;
+          refreshHighlights(node);
+          updateProvenance(node);
+          if (Graph) Graph.zoom(Graph.zoom(), 0);
         }})
         .onNodeClick((node) => {{
           selectedNode = node;
@@ -1029,8 +1106,8 @@ def export_viz_html(
           }}
         }});
 
-      Graph.d3Force("charge").strength(-350);
-      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 150 : link.type === "FROM_DOC" ? 115 : 105));
+      Graph.d3Force("charge").strength(-420);
+      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 165 : link.type === "FROM_DOC" ? 135 : 125));
       Graph.d3Force("collide", createCollisionForce());
       Graph.d3Force("pullCenter", createPullCenterForce(0.025));
       scheduleFit(600);
@@ -1078,6 +1155,18 @@ def export_viz_html(
       }});
     }});
 
+    document.getElementById("btn-node-style").addEventListener("click", (e) => {{
+      nodeStyleMode = nodeStyleMode === "cards" ? "dots" : "cards";
+      e.currentTarget.textContent = nodeStyleMode === "cards" ? "Style: Cards" : "Style: Dots";
+      e.currentTarget.classList.toggle("active", nodeStyleMode === "cards");
+      if (Graph) {{
+        if (selectedNode) {{
+          Graph.zoomToFit(350, 95, (n) => n.id === selectedNode.id || neighbors.has(n.id));
+        }} else {{
+          Graph.zoom(Graph.zoom(), 0);
+        }}
+      }}
+    }});
     document.getElementById("btn-zin").addEventListener("click", () => Graph && Graph.zoom(Graph.zoom() * 1.32, 240));
     document.getElementById("btn-zout").addEventListener("click", () => Graph && Graph.zoom(Graph.zoom() * 0.75, 240));
     document.getElementById("btn-fit").addEventListener("click", () => Graph && Graph.zoomToFit(420, 48));
