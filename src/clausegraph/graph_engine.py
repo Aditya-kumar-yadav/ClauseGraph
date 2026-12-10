@@ -236,6 +236,16 @@ def evaluate_scenario(
         blind_spots.append(f"Circular OVERRIDES loop prevents deterministic precedence: {' -> '.join(cycles[0])}.")
         winning = surviving or active_clauses
         missing_conditions: list[str] = []
+    elif not surviving and lifted_clauses:
+        verdict = "ALLOWED"
+        lifted = lifted_clauses[0]
+        cond_note = ", ".join(lifted["unless_conds"])
+        summary = (
+            f"Exception satisfied ({cond_note}); prohibition in [{lifted['id']}] "
+            f"({lifted['file_name']} {lifted['line_ref']}) lifted."
+        )
+        winning = lifted_clauses
+        missing_conditions = []
     elif not surviving:
         verdict = "NO_MATCH"
         summary = "All matching clauses had unmet trigger conditions."

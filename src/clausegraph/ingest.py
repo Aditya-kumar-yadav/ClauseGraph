@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,8 +16,13 @@ from clausegraph.llm_client import (
     call_vision_structured,
     call_vision_transcription,
     extract_json_block,
+    get_disk_cache_json,
     resolve_llm_config,
+    set_disk_cache_json,
 )
+
+_PDF_PAGES_CACHE: dict[str, list[tuple[int, str]]] = {}
+_LLM_FALLBACK_CACHE: dict[str, list[dict[str, object]]] = {}
 
 DEFAULT_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "sample_packs"
 CUSTOM_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "custom_packs"
@@ -242,11 +249,19 @@ def _extract_pdf_pages(
     raw_bytes: bytes,
     file_name: str = "uploaded.pdf",
     max_pages: int | None = None,
+    allow_llm: bool = True,
 ) -> list[tuple[int, str]]:
-    """Extract layout-ordered text blocks per PDF page via PyMuPDF, with OCR fallback on scanned pages."""
-    import os
-
+    """Extract layout-ordered text blocks per PDF page via PyMuPDF, with SHA-256 cache & OCR fallback."""
     page_limit = max_pages if max_pages is not None else int(os.getenv("CLAUSEGRAPH_MAX_PDF_PAGES", str(MAX_PDF_PAGES)))
+    pdf_key = f"{hashlib.sha256(raw_bytes).hexdigest()}_p{page_limit}{'' if allow_llm else '_off'}"
+    if pdf_key in _PDF_PAGES_CACHE:
+        return list(_PDF_PAGES_CACHE[pdf_key])
+    disk_pages = get_disk_cache_json("pdf", pdf_key)
+    if isinstance(disk_pages, list) and disk_pages:
+        restored = [(int(p[0]), str(p[1])) for p in disk_pages]
+        _PDF_PAGES_CACHE[pdf_key] = restored
+        return list(restored)
+
     try:
         import pymupdf
 
@@ -262,16 +277,24 @@ def _extract_pdf_pages(
                 blocks.sort(key=lambda b: (round(float(b[1]) / 12.0), float(b[0])))
                 txt = "\n\n".join(" ".join(str(b[4]).splitlines()).strip() for b in blocks if str(b[4]).strip())
                 if len(txt.strip()) < 25:
-                    # Scanned image-only PDF page: render at 2x DPI and run OCR pipeline
+                    # Scanned image-only PDF page: offline RapidOCR during prescan, Vision LLM during compile
                     try:
                         pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
-                        txt = call_vision_transcription(pix.tobytes("png"), f"{Path(file_name).stem}_p{idx}.png")
+                        png_bytes = pix.tobytes("png")
+                        if allow_llm:
+                            txt = call_vision_transcription(png_bytes, f"{Path(file_name).stem}_p{idx}.png")
+                        else:
+                            from clausegraph.llm_client import _extract_text_rapidocr, _extract_text_windows_ocr
+
+                            txt = _extract_text_rapidocr(png_bytes) or _extract_text_windows_ocr(png_bytes)
                     except Exception:
                         txt = txt.strip()
                 if txt and txt.strip():
                     pages.append((idx, txt.strip()))
         if pages:
-            return pages
+            _PDF_PAGES_CACHE[pdf_key] = pages
+            set_disk_cache_json("pdf", pdf_key, [[p[0], p[1]] for p in pages])
+            return list(pages)
     except ValueError:
         raise
     except Exception:
@@ -288,6 +311,9 @@ def _extract_pdf_pages(
         txt = (page.extract_text() or "").strip()
         if txt:
             pages.append((idx, txt))
+    if pages:
+        _PDF_PAGES_CACHE[pdf_key] = pages
+        set_disk_cache_json("pdf", pdf_key, [[p[0], p[1]] for p in pages])
     return pages
 
 
@@ -295,26 +321,31 @@ _CODE_BULLET_RE = re.compile(
     r"^\s*(?:[o•\-*]\s+)?([A-Z]{2,6}\.[A-Z]{2,6}-\d{2}|[A-Z]{2,10}-\d+(?:\.\d+)?)\s*[:\-—]\s*(.+)$"
 )
 _NOISE_LINE_RE = re.compile(
-    r"^(?:fig(?:ure)?\.?\s*\d+|table\s+\d+|appendix\s+[a-z0-9]+|https?://|this publication is available|"
-    r"national institute of standards|acknowledgments?|references?|table of contents|[ivxlcdm]+|\d{1,3})\b",
+    r"^(?:(?:fig(?:ure)?\.?\s*\d+|table\s+\d+|appendix\s+[a-z0-9]+|this publication is available|"
+    r"national institute of standards|acknowledgments?|references?|table of contents)\b|https?://|(?:[ivxlcdm]+|\d{1,3})$)",
     re.IGNORECASE,
 )
 _TOC_DOTS_RE = re.compile(r"\.{4,}\s*\d*\s*$")
 _MODAL_VERB_RE = re.compile(
-    r"\b(?:shall|must|should|may|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|allow(?:ed)?|"
-    r"deny|denied|require[sd]?|enforce[sd]?|protect(?:ed)?|encrypt(?:ed)?|restrict(?:ed)?|"
+    r"\b(?:shall(?:\s+not)?|must(?:\s+not)?|will\s+not|won't|should(?:\s+not)?|may(?:\s+not)?|"
+    r"cannot|can't|grants?|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|allow(?:ed)?|"
+    r"deny|denied|unauthorized|disallowed|require[sd]?|enforce[sd]?|protect(?:ed)?|encrypt(?:ed)?|restrict(?:ed)?|"
     r"audit(?:ed)?|monitor(?:ed)?|authorized|established|integrated|performed)\b",
     re.IGNORECASE,
 )
-_EXPLICIT_ALLOW_RE = re.compile(
-    r"\b(?:allow(?:ed)?|permit(?:ted)?|entitled|"
-    r"(?:is|are|be)\s+authorized\s+to|"
-    r"may\s+(?:access|export|use|share|transfer|engage|run|send|process|store|maintain|retain|connect))\b",
+_EXPLICIT_DENY_RE = re.compile(
+    r"\b(?:deny|denied|prohibit(?:ed)?|forbid(?:den)?|ban(?:ned)?|"
+    r"unauthorized|not\s+authorized|disallowed|barred\s+from|"
+    r"shall\s+not|will\s+not|must\s+not|may\s+not|should\s+not|cannot|can't|won't|shan't|"
+    r"not\s+permitted|not\s+allowed|agrees?\s+not\s+to|no\s+right\s+to|restricted\s+from|"
+    r"no\s+(?:user|contractor|party|employee|person)\s+(?:may|shall|can)|"
+    r"under\s+no\s+circumstances|never)\b",
     re.IGNORECASE,
 )
-_EXPLICIT_DENY_RE = re.compile(
-    r"\b(?:deny|denied|prohibit(?:ed)?|forbid(?:den)?|banned|"
-    r"must not|shall not|may not|not permitted|never\s+(?:allow|permit|export|share|store))\b",
+_EXPLICIT_ALLOW_RE = re.compile(
+    r"\b(?:allow(?:ed)?|permit(?:ted)?|entitled|hereby\s+grants?|grants?|"
+    r"authorized\s+to|"
+    r"may\s+(?:access|export|use|share|transfer|engage|run|send|process|store|maintain|retain|connect|install|copy|deploy|execute|modify))\b",
     re.IGNORECASE,
 )
 _STRUCTURED_DIRECTIVE_RE = re.compile(
@@ -380,17 +411,36 @@ def _extract_structured_code_blocks(cleaned_text: str) -> list[tuple[str, str]]:
 
 
 _ALL_CAPS_HEADING_RE = re.compile(r"^[A-Z0-9][A-Z0-9\s,&/\-.:()§]{2,72}$")
-_NUMBERED_HEADING_RE = re.compile(r"^(?:Section|Article|Part|§)?\s*\d+(?:\.\d+)*[:.\s]+[A-Z][A-Za-z0-9\s,&/\-()]{2,60}$")
+_NUMBERED_HEADING_RE = re.compile(
+    r"^(?:Section|Article|Part|§)?\s*\d+(?:\.\d+)*[.:)]?\s+[A-Z][A-Za-z0-9\s,&/\-()]{2,60}$"
+)
+_INLINE_SECTION_PREFIX_RE = re.compile(
+    r"^\s*((?:Section|Article|Part|§)?\s*\d+(?:\.\d+)*\.?\s+[A-Z][A-Za-z0-9,&/\-\s]{1,42}?)"
+    r"(?::\s+|\.\s+|\s+[-—]\s+)(.+)$"
+)
+_INLINE_ALLCAPS_SEC_RE = re.compile(
+    r"^\s*([A-Z][A-Z0-9\s,&/\-]{3,40}?)(?::\s+|\.\s+|\s+[-—]\s+)(.+)$"
+)
+_NOSPACE_BANNER_RE = re.compile(r"^[A-Z0-9_-]{14,}$")
+_KNOWN_MERGED_HEADERS = {
+    "CONFIDENTIALINFORMATION": "CONFIDENTIAL INFORMATION",
+    "RETURNOFMATERIAL": "RETURN OF MATERIAL",
+    "GRANTEDRIGHTS": "GRANTED RIGHTS",
+    "GRANTOFLICENSE": "GRANT OF LICENSE",
+    "DATAPRIVACY": "DATA PRIVACY",
+    "ACCESSCONTROL": "ACCESS CONTROL",
+}
 _STOP_ENTITY_WORDS = {
     "the", "a", "an", "any", "all", "such", "each", "every", "this", "that", "other",
     "to", "of", "for", "with", "without", "or", "and", "in", "on", "by", "from", "into",
 }
 _MODAL_ACTOR_ACTION_RE = re.compile(
     r"(?:^|[.;:\n]\s*)(?:(?:upon|during|before|after)\s+[^,]{3,40},\s*)?"
-    r"((?:the\s+)?[A-Za-z][A-Za-z0-9_-]{1,30}(?:\s+[A-Za-z0-9_-]{2,24}){0,3})\s+"
-    r"(?:shall\s+not|shall|must\s+not|must|may\s+not|may|should\s+not|should|"
-    r"agrees?\s+(?:not\s+)?to|is\s+prohibited\s+from|are\s+prohibited\s+from|will\s+not)\s+"
-    r"([a-zA-Z][a-zA-Z0-9_-]{2,20}(?:\s+[a-zA-Z0-9_-]{2,24}){1,4})",
+    r"((?:the\s+)?[A-Za-z][A-Za-z0-9_-]{1,30}(?:\s+(?!shall\b|will\b|must\b|may\b|should\b|agrees?\b|is\b|are\b)[A-Za-z0-9_-]{2,24}){0,2})\s+"
+    r"(?:shall\s+not|will\s+not|must\s+not|may\s+not|should\s+not|cannot|can't|won't|"
+    r"agrees?\s+not\s+to|is\s+prohibited\s+from|are\s+prohibited\s+from|"
+    r"shall|must|may|should|agrees?\s+to|hereby\s+grants?|grants?)\s+"
+    r"(?!not\b)([a-zA-Z][a-zA-Z0-9_-]{2,20}(?:\s+[a-zA-Z0-9_-]{2,24}){0,4})",
     re.IGNORECASE,
 )
 
@@ -403,6 +453,12 @@ def _to_pascal_identifier(phrase: str, max_words: int = 3) -> str:
     return "".join(w[0].upper() + w[1:] for w in kept)
 
 
+def _normalize_actor_identifier(actor: str) -> str:
+    if len(actor) > 4 and actor.endswith("s") and not actor.endswith(("ss", "us", "is", "as")):
+        return actor[:-1]
+    return actor
+
+
 def _infer_modal_actor_action(text: str) -> tuple[str | None, str | None]:
     """Infer domain-specific (Actor, Action) from deontic modal phrasing instead of generic defaults."""
     m = _MODAL_ACTOR_ACTION_RE.search(text)
@@ -410,7 +466,7 @@ def _infer_modal_actor_action(text: str) -> tuple[str | None, str | None]:
         return None, None
     raw_actor, raw_action = m.group(1).strip(), m.group(2).strip()
     raw_action = re.split(r"\b(?:unless|except|without|within|before|after|under|subject|provided)\b", raw_action, maxsplit=1, flags=re.IGNORECASE)[0].strip()
-    actor = _to_pascal_identifier(raw_actor, max_words=3)
+    actor = _normalize_actor_identifier(_to_pascal_identifier(raw_actor, max_words=3))
     action = _to_pascal_identifier(raw_action, max_words=3)
     if len(actor) < 3 or len(action) < 4:
         return None, None
@@ -423,16 +479,28 @@ def _is_section_heading(line: str) -> bool:
         return False
     if re.match(r"^#{1,4}\s+\S+", s):
         return True
-    if _MODAL_VERB_RE.search(s) or _STRUCTURED_DIRECTIVE_RE.search(s) or _CODE_BULLET_RE.match(s):
+    if _STRUCTURED_DIRECTIVE_RE.search(s) or _CODE_BULLET_RE.match(s):
+        return False
+    if _NUMBERED_HEADING_RE.match(s) and not s.endswith((".", ";")) and not re.search(r"\b(?:shall|will|must|may|cannot|prohibited|forbidden)\b", s, re.I):
+        return True
+    if _MODAL_VERB_RE.search(s):
         return False
     if s.endswith((".", ";")) and not _ALL_CAPS_HEADING_RE.match(s):
         return False
     alpha_chars = [ch for ch in s if ch.isalpha()]
     if len(alpha_chars) >= 3 and _ALL_CAPS_HEADING_RE.match(s) and sum(ch.isupper() for ch in alpha_chars) / len(alpha_chars) >= 0.85:
         return True
-    if _NUMBERED_HEADING_RE.match(s):
-        return True
     return False
+
+
+def _clean_section_label(raw_sec: str, default_section: str) -> str:
+    sec = raw_sec.lstrip("#").strip(" :-")
+    if not sec or _NOSPACE_BANNER_RE.match(sec):
+        return default_section
+    # Reject garbled OCR tokens (20+ unbroken chars without spaces or punctuation)
+    if any(len(tok) >= 20 for tok in sec.split()):
+        return default_section
+    return sec[:48].rstrip()
 
 
 def _segment_sections_and_paragraphs(cleaned_text: str, default_section: str = "Imported Text") -> list[tuple[str, str, int, int]]:
@@ -457,9 +525,26 @@ def _segment_sections_and_paragraphs(cleaned_text: str, default_section: str = "
         if not s:
             flush()
             continue
+        merged_key = re.sub(r"[^A-Z0-9]", "", s.upper())
+        if merged_key in _KNOWN_MERGED_HEADERS:
+            flush()
+            active_section = _KNOWN_MERGED_HEADERS[merged_key]
+            continue
+        if _NOSPACE_BANNER_RE.match(s):
+            # Ignore unbroken all-caps document banners like SOFTWARELICENSEAGREEMENT
+            flush()
+            continue
         if _is_section_heading(s):
             flush()
-            active_section = s.lstrip("#").strip(" :.-") or default_section
+            active_section = _clean_section_label(s, default_section)
+            continue
+        inline_m = _INLINE_SECTION_PREFIX_RE.match(s) or _INLINE_ALLCAPS_SEC_RE.match(s)
+        if inline_m and len(inline_m.group(2).strip()) >= 15 and not _MODAL_VERB_RE.search(inline_m.group(1)):
+            flush()
+            active_section = _clean_section_label(inline_m.group(1), active_section)
+            buf_start = line_no
+            buf_end = line_no
+            buf.append(inline_m.group(2).strip())
             continue
         if buf_start is None:
             buf_start = line_no
@@ -467,6 +552,54 @@ def _segment_sections_and_paragraphs(cleaned_text: str, default_section: str = "
         buf.append(s)
     flush()
     return segments
+
+
+_GENERIC_FILE_PREFIX_RE = re.compile(
+    r"^(?:IMAGES?|IMG|SCAN|PHOTO|PIC|DOC|DOCUMENT|FILE|UPLOAD|PAGE|SCREENSHOT|UNTITLED)(?:[-_\s]*\d+)?$",
+    re.IGNORECASE,
+)
+
+
+_WITHOUT_CONSENT_RE = re.compile(
+    r"\b(?:without|absent|unless)\s+(?:first\s+)?(?:obtaining\s+)?(?:the\s+)?(?:prior\s+)?(?:express\s+)?(?:written\s+)?(?:consent|permission|authorization)\b",
+    re.IGNORECASE,
+)
+
+
+def _attach_consent_exception(text: str, effect: str, unless: list[str], requires: list[str]) -> None:
+    """Attach ObtainingConsent as an UNLESS exception when a DENY clause carves out consent."""
+    if effect != "DENY" or unless:
+        return
+    if _WITHOUT_CONSENT_RE.search(text):
+        if "WrittenCISOApproval" not in requires and "ObtainingConsent" not in unless:
+            unless.append("ObtainingConsent")
+        elif "obtaining" in text.lower() and "ObtainingConsent" not in unless:
+            unless.append("ObtainingConsent")
+
+
+def _derive_clause_prefix(stem: str, sec_name: str, body_text: str) -> str:
+    """Avoid generic IMAGES-1 IDs by deriving a domain/heading prefix for generic filenames."""
+    clean_stem = re.sub(r"[^A-Za-z0-9]", "", stem).upper()
+    if clean_stem and not _GENERIC_FILE_PREFIX_RE.match(stem):
+        return clean_stem[:6]
+    combined = f"{sec_name} {body_text[:120]}".lower()
+    if any(k in combined for k in ("privacy", "personal data", "pii", "gdpr", "data protection")):
+        return "PRIV"
+    if any(k in combined for k in ("access control", "unauthorized", "password", "mfa", "security", "encrypt")):
+        return "SEC"
+    if any(k in combined for k in ("license", "sublicense", "software", "licensor", "grant")):
+        return "LIC"
+    if any(k in combined for k in ("confidential", "non-disclosure", "nda", "proprietary")):
+        return "NDA"
+    if any(k in combined for k in ("liability", "indemnif", "warranty", "sla", "vendor")):
+        return "SLA"
+    if sec_name and not sec_name.startswith("Page ") and sec_name not in ("Imported Text", "Framework Control"):
+        words = [re.sub(r"[^A-Za-z]", "", w).upper() for w in sec_name.split() if re.sub(r"[^A-Za-z]", "", w)]
+        if len(words) >= 2:
+            return "".join(w[0] for w in words[:4])[:4] or "POL"
+        if words:
+            return words[0][:4]
+    return "POL"
 
 
 def parse_freeform_document(
@@ -583,19 +716,19 @@ def parse_freeform_document(
         else:
             heading_match = _CLAUSE_RE.match(first_line)
             if heading_match:
-                cid = (heading_match.group(1) or heading_match.group(3) or heading_match.group(5) or f"{stem[:6]}-{idx}").strip()
+                cid = (heading_match.group(1) or heading_match.group(3) or heading_match.group(5) or f"{_derive_clause_prefix(stem, sec_name, body_text)}-{idx}").strip()
                 heading = (heading_match.group(2) or heading_match.group(4) or heading_match.group(6) or cid).strip()
             else:
-                cid = f"{stem[:6]}-{idx}"
+                cid = f"{_derive_clause_prefix(stem, sec_name, body_text)}-{idx}"
                 heading = (
                     sec_name
                     if sec_name not in ("Imported Text", "Framework Control") and not sec_name.startswith("Page ")
                     else (first_line[:64].strip("# ").strip() or f"Clause {idx}")
                 )
 
-        if _EXPLICIT_DENY_RE.search(low):
+        if _EXPLICIT_DENY_RE.search(body_low):
             effect = "DENY"
-        elif _EXPLICIT_ALLOW_RE.search(low):
+        elif _EXPLICIT_ALLOW_RE.search(body_low):
             effect = "ALLOW"
         else:
             effect = "REQUIRE"
@@ -652,6 +785,7 @@ def parse_freeform_document(
                 tok = tok.rstrip(".")
                 if tok and re.match(r"^[A-Z][A-Za-z0-9_]+$", tok) and tok not in unless:
                     unless.append(tok)
+        _attach_consent_exception(body_text, effect, unless, requires)
 
         ov_targets: list[str] = []
         for ov_group in _INLINE_OVERRIDE_RE.findall(body_text):
@@ -703,45 +837,72 @@ def _extract_clauses_with_llm_fallback(
     file_name: str,
     page_num: int | None = None,
 ) -> list[ClauseSpec]:
-    """Use configured Covexcode/OpenAI/Gemini/Anthropic LLM if deterministic rules find no clauses."""
-    _, key, _, _ = resolve_llm_config()
+    """Use configured Covexcode/OpenAI/Gemini/Anthropic LLM with Pydantic schema if rules find nothing."""
+    from clausegraph.llm_client import VisionExtractionPayload
+
+    chosen, key, mdl, _ = resolve_llm_config()
     if not key or not raw_text.strip():
         return []
-    snippet = raw_text.strip()[:5000]
-    prompt = (
-        f"Extract up to 8 enforceable policy or contract clauses from `{file_name}`.\n"
-        'Return ONLY JSON: {"clauses": [{"id": "POL-1", "title": "...", "text": "...", '
-        '"effect": "ALLOW|DENY|REQUIRE", "actors": ["..."], "actions": ["..."], "requires": ["..."]}]}\n\n'
-        f"Document excerpt:\n{snippet}"
-    )
-    try:
-        parsed = extract_json_block(call_chat_completion(prompt, timeout=4.0))
-        items = parsed.get("clauses") or []
-    except Exception:
-        return []
+    fb_key = f"{hashlib.sha256(raw_text.encode('utf-8')).hexdigest()}_v2_{chosen}_{mdl}_{page_num or 0}"
+    items = _LLM_FALLBACK_CACHE.get(fb_key)
+    if items is None:
+        disk_items = get_disk_cache_json("llm_fb", fb_key)
+        if isinstance(disk_items, list):
+            items = disk_items
+            _LLM_FALLBACK_CACHE[fb_key] = items
+    if items is None:
+        snippet = raw_text.strip()[:5000]
+        prompt = (
+            f"Extract up to 8 enforceable policy or contract clauses from `{file_name}`.\n"
+            'Return ONLY JSON matching: {"verbatim_text": "", "clauses": [{"id": "POL-1", '
+            '"title": "short rule title", "section": "nearest section heading", '
+            '"effect": "ALLOW|DENY|REQUIRE", "actors": ["PascalCaseActor"], '
+            '"actions": ["PascalCaseAction"], "requires": ["ConditionTag"], '
+            '"unless": ["ExceptionTag"], "overrides": ["TargetClauseId"], '
+            '"verbatim_quote": "exact quote", "line_start": 1, "line_end": 1}]}\n\n'
+            f"Document excerpt:\n{snippet}"
+        )
+        try:
+            raw_parsed = extract_json_block(call_chat_completion(prompt, timeout=4.0))
+            if "clauses" in raw_parsed and isinstance(raw_parsed["clauses"], list):
+                for entry in raw_parsed["clauses"]:
+                    if isinstance(entry, dict) and "verbatim_quote" not in entry and "text" in entry:
+                        entry["verbatim_quote"] = entry["text"]
+            validated = VisionExtractionPayload.model_validate(raw_parsed)
+            items = [c.model_dump() for c in validated.clauses[:8]]
+            if items:
+                _LLM_FALLBACK_CACHE[fb_key] = items
+                set_disk_cache_json("llm_fb", fb_key, items)
+        except Exception:
+            return []
 
     out: list[ClauseSpec] = []
     for idx, item in enumerate(items[:8], start=1):
-        text = str(item.get("text") or "").strip()
+        text = str(item.get("verbatim_quote") or item.get("text") or "").strip()
         if not text:
             continue
         effect = str(item.get("effect") or "REQUIRE").upper()
         if effect not in ("ALLOW", "DENY", "REQUIRE"):
             effect = "REQUIRE"
+        actors = [_normalize_actor_identifier(str(a)) for a in (item.get("actors") or []) if a]
+        actions = [str(a) for a in (item.get("actions") or []) if a]
+        ov_specs = [OverrideSpec(target_id=str(t), reason=f"Extracted from {file_name}") for t in (item.get("overrides") or []) if t]
         out.append(
             ClauseSpec(
                 id=str(item.get("id") or f"LLM-{idx}"),
                 title=str(item.get("title") or f"Extracted Clause {idx}"),
                 text=text,
-                section=f"Page {page_num}" if page_num else "LLM Extracted",
+                section=str(item.get("section") or (f"Page {page_num}" if page_num else "LLM Extracted")),
                 file_name=file_name,
-                start_line=idx,
-                end_line=idx,
+                start_line=max(1, int(item.get("line_start") or idx)),
+                end_line=max(1, int(item.get("line_end") or idx)),
                 effect=effect,
-                priority=60 if effect == "DENY" else 40,
-                actors=[str(a) for a in (item.get("actors") or []) if a],
-                actions=[str(a) for a in (item.get("actions") or []) if a],
+                priority=115 if ov_specs else (60 if effect == "DENY" else 40),
+                actors=actors,
+                actions=actions,
                 requires=[str(c) for c in (item.get("requires") or []) if c],
+                unless=[str(u) for u in (item.get("unless") or []) if u],
+                overrides=ov_specs,
             )
         )
     return out
@@ -750,6 +911,70 @@ def _extract_clauses_with_llm_fallback(
 def _extract_image_text_with_byo_key(raw_bytes: bytes, file_name: str) -> str:
     """Extract policy text from an uploaded image using configured Covexcode/OpenAI/Gemini key."""
     return call_vision_transcription(raw_bytes, file_name)
+
+
+def extract_offline_preview(raw_bytes: bytes, file_name: str) -> tuple[DocumentSpec, str, bool]:
+    """Run fast, zero-LLM extraction on uploaded PDF/image/text bytes and cache offline OCR output."""
+    from clausegraph.llm_client import (
+        _OCR_CACHE,
+        _OCR_STRUCTURED_CACHE,
+        _extract_text_rapidocr,
+        _extract_text_windows_ocr,
+        get_disk_cache_json,
+        set_disk_cache_json,
+    )
+
+    suffix = Path(file_name).suffix.lower()
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+
+    if suffix in (".png", ".jpg", ".jpeg", ".webp"):
+        offline_key = f"{digest}_v4_offline"
+        disk_hit = get_disk_cache_json("ocr", offline_key)
+        if isinstance(disk_hit, dict) and disk_hit.get("text"):
+            text = str(disk_hit["text"])
+            doc = parse_freeform_document(text, file_name=file_name, page_num=1)
+            return doc, str(disk_hit.get("ocr_engine") or "cache"), True
+        if digest in _OCR_CACHE and _OCR_CACHE[digest]:
+            doc = parse_freeform_document(_OCR_CACHE[digest], file_name=file_name, page_num=1)
+            return doc, "cache", True
+
+        text = _extract_text_rapidocr(raw_bytes)
+        engine = "rapidocr"
+        if not text:
+            text = _extract_text_windows_ocr(raw_bytes)
+            engine = "windows_ocr"
+        if not text:
+            raise ValueError(f"Could not read text offline from '{file_name}'. Click Compile to try Vision LLM.")
+        _OCR_CACHE[digest] = text
+        payload = {"text": text, "clauses": [], "ocr_engine": engine}
+        _OCR_STRUCTURED_CACHE[offline_key] = payload
+        set_disk_cache_json("ocr", offline_key, payload)
+        doc = parse_freeform_document(text, file_name=file_name, page_num=1)
+        return doc, engine, False
+
+    if suffix == ".pdf":
+        page_limit = int(os.getenv("CLAUSEGRAPH_MAX_PDF_PAGES", str(MAX_PDF_PAGES)))
+        pdf_key = f"{digest}_p{page_limit}_off"
+        was_cached = pdf_key in _PDF_PAGES_CACHE or bool(get_disk_cache_json("pdf", pdf_key))
+        pages = _extract_pdf_pages(raw_bytes, file_name=file_name, max_pages=page_limit, allow_llm=False)
+        if not pages:
+            raise ValueError(f"Could not extract readable text from '{file_name}'.")
+        combined = "\n\n".join(text for _, text in pages)
+        doc = parse_freeform_document(combined, file_name=file_name, page_num=1)
+        return doc, "pymupdf", was_cached
+
+    text = raw_bytes.decode("utf-8", errors="replace")
+    if suffix == ".json":
+        return parse_policy_json(text, file_name=file_name), "json", False
+    if "### [" in text and "- **Effect:**" in text:
+        tmp_path = CUSTOM_PACKS_DIR / f"_tmp_{Path(file_name).name}"
+        tmp_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path.write_text(text, encoding="utf-8")
+        try:
+            return parse_policy_markdown(tmp_path), "markdown", False
+        finally:
+            tmp_path.unlink(missing_ok=True)
+    return parse_freeform_document(text, file_name=file_name), "text", False
 
 
 def parse_uploaded_bytes(raw_bytes: bytes, file_name: str) -> DocumentSpec:
@@ -774,21 +999,31 @@ def parse_uploaded_bytes(raw_bytes: bytes, file_name: str) -> DocumentSpec:
                         actions = [inf_act]
                 ov_specs = [OverrideSpec(target_id=str(t), reason=f"Extracted from {file_name}") for t in (item.get("overrides") or []) if t]
                 eff = str(item.get("effect") or "REQUIRE").upper()
+                eff_norm = eff if eff in ("ALLOW", "DENY", "REQUIRE") else "REQUIRE"
+                req_list = [str(r) for r in (item.get("requires") or []) if r]
+                unl_list = [str(u) for u in (item.get("unless") or []) if u]
+                _attach_consent_exception(quote, eff_norm, unl_list, req_list)
+                sec_val = str(item.get("section") or "Page 1")
+                if sec_val.strip().upper() == "PARTIES" and "confidential" in quote.lower() and "disclos" in quote.lower():
+                    sec_val = "CONFIDENTIAL INFORMATION"
+                title_val = str(item.get("title") or f"Clause {idx}")
+                if title_val.strip().upper() == "PARTIES" and sec_val == "CONFIDENTIAL INFORMATION":
+                    title_val = "CONFIDENTIAL INFORMATION"
                 parsed_clauses.append(
                     ClauseSpec(
                         id=str(item.get("id") or f"{stem[:6]}-{idx}"),
-                        title=str(item.get("title") or f"Clause {idx}"),
+                        title=title_val,
                         text=quote,
-                        section=str(item.get("section") or "Page 1"),
+                        section=sec_val,
                         file_name=file_name,
                         start_line=max(1, int(item.get("line_start") or 1)),
                         end_line=max(1, int(item.get("line_end") or 1)),
-                        effect=eff if eff in ("ALLOW", "DENY", "REQUIRE") else "REQUIRE",
-                        priority=115 if ov_specs else (60 if eff == "DENY" else 40),
+                        effect=eff_norm,
+                        priority=115 if ov_specs else (60 if eff_norm == "DENY" else 40),
                         actors=actors,
                         actions=actions,
-                        requires=[str(r) for r in (item.get("requires") or []) if r],
-                        unless=[str(u) for u in (item.get("unless") or []) if u],
+                        requires=req_list,
+                        unless=unl_list,
                         overrides=ov_specs,
                     )
                 )
@@ -871,6 +1106,13 @@ def build_store(
     from fastembed import TextEmbedding
 
     docs = load_policy_packs(packs_dir, extra_dirs=extra_dirs)
+    seen_clause_ids: set[str] = set()
+    for doc in docs:
+        for clause in doc.clauses:
+            if clause.id in seen_clause_ids:
+                clause.id = f"{doc.id[:10]}-{clause.id}"
+            seen_clause_ids.add(clause.id)
+
     all_clauses = [c for d in docs for c in d.clauses]
     if not all_clauses:
         raise ValueError(f"No policy clauses found in {packs_dir}")

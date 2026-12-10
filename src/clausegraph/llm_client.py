@@ -10,6 +10,7 @@ import os
 import re
 import subprocess
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +21,43 @@ _OCR_CACHE: dict[str, str] = {}
 _OCR_STRUCTURED_CACHE: dict[str, dict[str, Any]] = {}
 _RAPIDOCR_ENGINE: Any = None
 _RAPIDOCR_INIT_ATTEMPTED = False
+_RAPIDOCR_LOCK = threading.Lock()
+
+
+def _disk_cache_enabled() -> bool:
+    if os.getenv("CLAUSEGRAPH_CACHE_DIR"):
+        return True
+    return "PYTEST_CURRENT_TEST" not in os.environ
+
+
+def _disk_cache_dir() -> Path:
+    d = Path(os.getenv("CLAUSEGRAPH_CACHE_DIR") or (Path(tempfile.gettempdir()) / "clausegraph_cache"))
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def get_disk_cache_json(kind: str, key: str) -> dict[str, Any] | list[Any] | None:
+    if not _disk_cache_enabled():
+        return None
+    safe_key = re.sub(r"[^a-zA-Z0-9._-]", "_", key)[:120]
+    path = _disk_cache_dir() / f"{kind}_{safe_key}.json"
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def set_disk_cache_json(kind: str, key: str, payload: dict[str, Any] | list[Any]) -> None:
+    if not _disk_cache_enabled():
+        return
+    safe_key = re.sub(r"[^a-zA-Z0-9._-]", "_", key)[:120]
+    path = _disk_cache_dir() / f"{kind}_{safe_key}.json"
+    try:
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    except Exception:
+        pass
 
 
 class ExtractedClauseModel(BaseModel):
@@ -181,17 +219,18 @@ def call_chat_completion(
 
 
 def _get_rapidocr_engine() -> Any:
-    """Lazily initialize cross-platform RapidOCR ONNX engine (Win/Mac/Linux)."""
+    """Lazily initialize cross-platform RapidOCR ONNX engine thread-safely (Win/Mac/Linux)."""
     global _RAPIDOCR_ENGINE, _RAPIDOCR_INIT_ATTEMPTED
-    if not _RAPIDOCR_INIT_ATTEMPTED:
-        _RAPIDOCR_INIT_ATTEMPTED = True
-        try:
-            from rapidocr_onnxruntime import RapidOCR
+    with _RAPIDOCR_LOCK:
+        if not _RAPIDOCR_INIT_ATTEMPTED:
+            _RAPIDOCR_INIT_ATTEMPTED = True
+            try:
+                from rapidocr_onnxruntime import RapidOCR
 
-            _RAPIDOCR_ENGINE = RapidOCR()
-        except Exception:
-            _RAPIDOCR_ENGINE = None
-    return _RAPIDOCR_ENGINE
+                _RAPIDOCR_ENGINE = RapidOCR()
+            except Exception:
+                _RAPIDOCR_ENGINE = None
+        return _RAPIDOCR_ENGINE
 
 
 def _reconstruct_ocr_paragraphs(detections: list[Any]) -> str:
@@ -253,6 +292,22 @@ def _reconstruct_ocr_paragraphs(detections: list[Any]) -> str:
     return "".join(chunks).strip()
 
 
+def _prepare_ocr_image(raw_bytes: bytes):
+    """Upscale narrow thumbnails (3x <450px, 2x <950px) with Lanczos and gentle grayscale normalization."""
+    from PIL import Image, ImageOps
+
+    img = Image.open(io.BytesIO(raw_bytes)).convert("L")
+    extrema = img.getextrema()
+    if extrema and (extrema[1] - extrema[0]) < 180:
+        img = ImageOps.autocontrast(img, cutoff=0)
+    resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
+    if img.width < 450:
+        img = img.resize((img.width * 3, img.height * 3), resample=resampling)
+    elif img.width < 950:
+        img = img.resize((img.width * 2, img.height * 2), resample=resampling)
+    return img.convert("RGB")
+
+
 def _extract_text_rapidocr(raw_bytes: bytes) -> str:
     """Cross-platform offline OCR via RapidOCR ONNX (~150ms, Win/Mac/Linux)."""
     engine = _get_rapidocr_engine()
@@ -260,13 +315,11 @@ def _extract_text_rapidocr(raw_bytes: bytes) -> str:
         return ""
     try:
         import numpy as np
-        from PIL import Image
 
-        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        if img.width < 900:
-            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
-            img = img.resize((img.width * 2, img.height * 2), resample=resampling)
-        result, _ = engine(np.array(img))
+        img = _prepare_ocr_image(raw_bytes)
+        arr = np.array(img)
+        with _RAPIDOCR_LOCK:
+            result, _ = engine(arr)
         return _reconstruct_ocr_paragraphs(result or [])
     except Exception:
         return ""
@@ -278,14 +331,9 @@ def _extract_text_windows_ocr(raw_bytes: bytes) -> str:
         return ""
     tmp_path: Path | None = None
     try:
-        from PIL import Image
-
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
             tmp_path = Path(tf.name)
-        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        if img.width < 900:
-            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
-            img = img.resize((img.width * 2, img.height * 2), resample=resampling)
+        img = _prepare_ocr_image(raw_bytes)
         img.save(tmp_path, format="PNG")
 
         ps_script = (
@@ -324,13 +372,14 @@ _VISION_STRUCTURED_PROMPT = (
     "You are extracting legal/policy clauses from a document image.\n"
     "Return ONLY valid JSON matching this schema:\n"
     '{"verbatim_text": "full clean text preserving headings and paragraphs", '
-    '"clauses": [{"id": "CLAUSE-1", "title": "short rule title", '
+    '"clauses": [{"id": "CLAUSE-1", "title": "immediate section heading (e.g. CONFIDENTIAL INFORMATION)", '
     '"effect": "ALLOW|DENY|REQUIRE", "actors": ["PascalCaseActor"], '
     '"actions": ["PascalCaseAction"], "requires": ["ConditionTag"], '
     '"unless": ["ExceptionTag"], "overrides": ["TargetClauseId"], '
-    '"verbatim_quote": "exact quote of the clause", "section": "nearest heading", '
+    '"verbatim_quote": "exact quote of the clause", "section": "immediate heading directly above this clause (never PARTIES unless the clause itself is inside PARTIES)", '
     '"line_start": 1, "line_end": 1}]}\n'
     "Rules: Do NOT turn standalone titles or section headers like NON-DISCLOSURE into clauses. "
+    "If a prohibition says 'without obtaining consent', add 'ObtainingConsent' to 'unless'. "
     "Merge wrapped lines belonging to one obligation into a single clause with accurate line_start..line_end."
 )
 
@@ -369,18 +418,30 @@ def _parse_vision_payload(raw_text: str) -> tuple[str, list[dict[str, Any]]]:
 
 
 def call_vision_structured(raw_bytes: bytes, file_name: str, timeout: float = 4.5) -> dict[str, Any]:
-    """Extract verbatim text and schema-constrained clauses with RapidOCR & Windows OCR fallbacks."""
+    """Extract verbatim text and schema-constrained clauses with SHA-256 disk/RAM cache and OCR fallbacks."""
+    chosen, key, mdl, base_url = resolve_llm_config()
+    has_gem = bool((os.getenv("GEMINI_API_KEY") or "").strip())
+    mode_tag = f"{chosen}:{mdl}" if key else ("gemini" if has_gem else "offline")
     digest = hashlib.sha256(raw_bytes).hexdigest()
-    if digest in _OCR_STRUCTURED_CACHE:
-        return _OCR_STRUCTURED_CACHE[digest]
-    if digest in _OCR_CACHE and _OCR_CACHE[digest]:
-        return {"text": _OCR_CACHE[digest], "clauses": [], "ocr_engine": "cache"}
+    cache_key = f"{digest}_v4_{mode_tag}"
+
+    if cache_key in _OCR_STRUCTURED_CACHE:
+        return {**_OCR_STRUCTURED_CACHE[cache_key], "cache_hit": True}
+    if digest in _OCR_STRUCTURED_CACHE and not key and not has_gem:
+        return {**_OCR_STRUCTURED_CACHE[digest], "cache_hit": True}
+    if digest in _OCR_CACHE and _OCR_CACHE[digest] and not key and not has_gem:
+        return {"text": _OCR_CACHE[digest], "clauses": [], "ocr_engine": "cache", "cache_hit": True}
+
+    disk_hit = get_disk_cache_json("ocr", cache_key)
+    if isinstance(disk_hit, dict) and (disk_hit.get("text") or disk_hit.get("clauses")):
+        _OCR_STRUCTURED_CACHE[cache_key] = disk_hit
+        _OCR_CACHE[digest] = str(disk_hit.get("text") or "")
+        return {**disk_hit, "cache_hit": True}
 
     suffix = Path(file_name).suffix.lower().lstrip(".")
     mime = "image/jpeg" if suffix in ("jpg", "jpeg") else f"image/{suffix or 'png'}"
     b64 = base64.b64encode(raw_bytes).decode("ascii")
 
-    chosen, key, mdl, base_url = resolve_llm_config()
     if chosen in ("covexcode", "openai") and key:
         try:
             endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
@@ -407,8 +468,9 @@ def call_vision_structured(raw_bytes: bytes, file_name: str, timeout: float = 4.
             if txt or clauses:
                 res = {"text": txt, "clauses": clauses, "ocr_engine": f"vision:{chosen}"}
                 _OCR_CACHE[digest] = txt
-                _OCR_STRUCTURED_CACHE[digest] = res
-                return res
+                _OCR_STRUCTURED_CACHE[cache_key] = res
+                set_disk_cache_json("ocr", cache_key, res)
+                return {**res, "cache_hit": False}
         except Exception:
             pass
 
@@ -438,8 +500,9 @@ def call_vision_structured(raw_bytes: bytes, file_name: str, timeout: float = 4.
             if txt or clauses:
                 res = {"text": txt, "clauses": clauses, "ocr_engine": "vision:gemini"}
                 _OCR_CACHE[digest] = txt
-                _OCR_STRUCTURED_CACHE[digest] = res
-                return res
+                _OCR_STRUCTURED_CACHE[cache_key] = res
+                set_disk_cache_json("ocr", cache_key, res)
+                return {**res, "cache_hit": False}
         except Exception:
             pass
 
@@ -447,15 +510,17 @@ def call_vision_structured(raw_bytes: bytes, file_name: str, timeout: float = 4.
     if rapid_txt:
         res = {"text": rapid_txt, "clauses": [], "ocr_engine": "rapidocr"}
         _OCR_CACHE[digest] = rapid_txt
-        _OCR_STRUCTURED_CACHE[digest] = res
-        return res
+        _OCR_STRUCTURED_CACHE[cache_key] = res
+        set_disk_cache_json("ocr", cache_key, res)
+        return {**res, "cache_hit": False}
 
     local_txt = _extract_text_windows_ocr(raw_bytes)
     if local_txt:
         res = {"text": local_txt, "clauses": [], "ocr_engine": "windows_ocr"}
         _OCR_CACHE[digest] = local_txt
-        _OCR_STRUCTURED_CACHE[digest] = res
-        return res
+        _OCR_STRUCTURED_CACHE[cache_key] = res
+        set_disk_cache_json("ocr", cache_key, res)
+        return {**res, "cache_hit": False}
 
     raise ValueError(
         "Could not extract readable text from this image. "
