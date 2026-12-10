@@ -910,8 +910,14 @@ function renderNodesAndWires() {
       ? "Inspect rule evidence"
       : n.kind === "condition"
       ? `Run What-If Diff with/without ${n.headerTitle}`
+      : n.kind === "control"
+      ? `Check blast radius for ${n.headerTitle}`
       : n.verdictCard
       ? "Open Judge Proof"
+      : n.clusterCard
+      ? "Inspect all matched clauses"
+      : n.id === "in-trigger"
+      ? "Ask Solver about this request"
       : "";
     const dotsHtml = dotsTitle
       ? `<button class="nc-dots" type="button" title="${esc(dotsTitle)}">•••</button>`
@@ -954,8 +960,16 @@ function renderNodesAndWires() {
             : `What changes if I add ${condName}?`;
           toggleChatPanel(true);
           runAskQuestion(q);
+        } else if (n.kind === "control") {
+          toggleChatPanel(true);
+          runAskQuestion(`What breaks if ${n.headerTitle} changes?`);
         } else if (n.verdictCard) {
           openDrawer("judge");
+        } else if (n.clusterCard) {
+          openDrawer("inspect");
+        } else if (n.id === "in-trigger") {
+          toggleChatPanel(true);
+          runAskQuestion(`Can ${currentState.actor} perform ${currentState.action}?`);
         }
       });
     }
