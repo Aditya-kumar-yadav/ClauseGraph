@@ -2296,6 +2296,7 @@ body:not(.chat-open) .solver-orb-lg {
   padding: 10px 10px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72);
   color: #f5f5f5;
+  cursor: default;
 }
 .bm-group { display: flex; flex-direction: column; }
 .bm-group + .bm-group { margin-top: 6px; padding-top: 6px; border-top: 1px solid #17171c; }
@@ -2428,6 +2429,7 @@ body:not(.chat-open) .solver-orb-lg {
   border-radius: 12px;
   overflow: hidden;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72);
+  cursor: default;
 }
 @keyframes fvPaneIn {
   from { opacity: 0; transform: translateX(-6px); }
@@ -2514,7 +2516,7 @@ body:not(.chat-open) .solver-orb-lg {
 }
 .fv-mini-ev-top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
@@ -2524,7 +2526,14 @@ body:not(.chat-open) .solver-orb-lg {
   color: #ffffff;
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.fv-mini-ev-top .fv-cite {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 .fv-mini-ev-txt {
   font-size: 11.5px;
