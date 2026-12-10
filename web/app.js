@@ -1161,6 +1161,7 @@ function clearCanvas() {
   document.getElementById("wires-svg").innerHTML = "";
   document.getElementById("floating-verdict").classList.add("hidden");
   document.getElementById("empty-canvas").classList.remove("hidden");
+  document.body.classList.add("is-empty-canvas");
   document.getElementById("sidebar-evidence").innerHTML =
     `<span class="mono-sm">Run a check or upload a file to inspect evidence.</span>`;
   document.querySelectorAll(".preset-pill").forEach((p) => p.classList.remove("active"));
@@ -1171,6 +1172,7 @@ let _fvActiveBranch = "verdict";
 
 function updateSidePanels(res, cmp = null) {
   document.getElementById("empty-canvas").classList.add("hidden");
+  document.body.classList.remove("is-empty-canvas");
   const fv = document.getElementById("floating-verdict");
   fv.classList.remove("hidden", "is-deny", "is-allow", "is-conflict", "is-open");
   fv.classList.add(res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict");
@@ -2605,6 +2607,7 @@ function renderUploadedDocGraph(data) {
 
   closeDrawer();
   document.getElementById("empty-canvas").classList.add("hidden");
+  document.body.classList.remove("is-empty-canvas");
 
   const nodes = [];
   const wires = [];

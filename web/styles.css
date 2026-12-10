@@ -81,6 +81,11 @@ body {
   transition: background-color 0.15s ease;
 }
 .brand-home:hover { background: rgba(255, 255, 255, 0.06); }
+body.is-empty-canvas .float-controls,
+body.is-empty-canvas .float-legend {
+  display: none;
+}
+
 .fc-add {
   color: #ffffff !important;
   font-weight: 600 !important;
