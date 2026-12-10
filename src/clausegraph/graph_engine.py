@@ -754,21 +754,10 @@ def export_viz_html(
         return {{
           ...n,
           isHighSignal: highSignalIds.has(n.id),
-          x: Math.cos(angle) * 140,
-          y: Math.sin(angle) * 140,
+          x: Math.cos(angle) * 160,
+          y: Math.sin(angle) * 160,
         }};
       }});
-      const docNodes = clonedNodes.filter((n) => n.type === "Document");
-      if (docNodes.length >= 2) {{
-        const ringR = 270;
-        docNodes.forEach((doc, i) => {{
-          const angle = (2 * Math.PI * i) / docNodes.length - Math.PI / 2;
-          doc.fx = Math.cos(angle) * ringR;
-          doc.fy = Math.sin(angle) * ringR;
-          doc.x = doc.fx;
-          doc.y = doc.fy;
-        }});
-      }}
 
       return {{
         nodes: clonedNodes,
@@ -858,57 +847,48 @@ def export_viz_html(
           const isHub = node.type === "Document" || node.type === "Actor";
           const active = hoverNode || selectedNode;
           const isNeighbor = active ? (active.id === node.id || neighbors.has(node.id)) : false;
-          const isHighSignal = active ? isNeighbor : Boolean(node.isHighSignal);
+          const isFocused = active && active.id === node.id;
+          const isDimmed = active && !isNeighbor;
           const color = getNodeColor(node);
-          const dotRadius = node.type === "Document" ? 8 : isHub ? 6 : 4.2;
+          const dotRadius = node.type === "Document" ? 8 : isHub ? 6.5 : 5.5;
 
           ctx.save();
-          ctx.globalAlpha = active ? (isNeighbor ? 1 : 0.12) : (isHighSignal ? 0.95 : 0.28);
+          ctx.globalAlpha = isDimmed ? 0.14 : 1;
 
-          // Glowing orb core for hubs & high-signal nodes
+          // Crisp glowing orb core
           ctx.beginPath();
           ctx.arc(node.x, node.y, dotRadius, 0, 2 * Math.PI);
           ctx.fillStyle = color;
-          if (isHighSignal) {{
-            ctx.shadowColor = color;
-            ctx.shadowBlur = active && active.id === node.id ? 20 : 10;
-          }}
+          ctx.shadowColor = color;
+          ctx.shadowBlur = isFocused ? 22 : (node.isHighSignal ? 12 : 7);
           ctx.fill();
           ctx.shadowBlur = 0;
 
-          // Semantic Zoom: Hubs & hovered neighbors always show labels; clauses reveal >1.35x; all leaves >2.05x
-          const showLabel =
-            isHub ||
-            (active && isNeighbor) ||
-            (globalScale > 1.35 && isHighSignal) ||
-            globalScale > 2.05;
+          // Compact, high-contrast pill label
+          const rawLabel = node.type === "Document" ? (node.file_name || node.id) : node.id;
+          const label = rawLabel.length > 20 ? rawLabel.slice(0, 18) + "…" : rawLabel;
+          const scaleNorm = Math.max(0.6, Math.sqrt(globalScale));
+          const fontSize = Math.max(6.5, (isHub ? 11.5 : 10.2) / scaleNorm);
 
-          if (showLabel) {{
-            const rawLabel = node.type === "Document" ? (node.file_name || node.id) : node.id;
-            const label = rawLabel.length > 22 ? rawLabel.slice(0, 20) + "…" : rawLabel;
-            const fontSize = Math.max(4.5, (isHub ? 11.5 : 10) / Math.sqrt(globalScale));
+          ctx.font = (isHub ? "700 " : "600 ") + fontSize + "px 'Geist Mono', monospace";
+          const textWidth = ctx.measureText(label).width;
+          const padX = 5.5 / scaleNorm;
+          const padY = 2.6 / scaleNorm;
+          const boxW = textWidth + padX * 2;
+          const boxH = fontSize + padY * 2;
+          const boxY = node.y + dotRadius + 4 / scaleNorm;
 
-            ctx.font = (isHub ? "700 " : "500 ") + fontSize + "px 'Geist Mono', monospace";
-            const textWidth = ctx.measureText(label).width;
-            const scaleNorm = Math.max(0.65, Math.sqrt(globalScale));
-            const padX = 5.5 / scaleNorm;
-            const padY = 2.5 / scaleNorm;
-            const boxW = textWidth + padX * 2;
-            const boxH = fontSize + padY * 2;
-            const boxY = node.y + dotRadius + 3.5 / scaleNorm;
+          ctx.fillStyle = isFocused ? "rgba(24, 26, 36, 0.98)" : "rgba(10, 12, 16, 0.93)";
+          ctx.strokeStyle = isFocused ? "#ffffff" : color;
+          ctx.lineWidth = (isFocused ? 1.6 : 1.0) / Math.max(0.65, globalScale);
+          drawRoundRect(ctx, node.x - boxW / 2, boxY, boxW, boxH, 4.5 / scaleNorm);
+          ctx.fill();
+          ctx.stroke();
 
-            ctx.fillStyle = active && active.id === node.id ? "rgba(24, 26, 34, 0.96)" : "rgba(10, 12, 16, 0.92)";
-            ctx.strokeStyle = active && active.id === node.id ? "#ffffff" : isHub ? color : "rgba(148, 163, 184, 0.38)";
-            ctx.lineWidth = (isHub ? 1.2 : 0.85) / Math.max(0.65, globalScale);
-            drawRoundRect(ctx, node.x - boxW / 2, boxY, boxW, boxH, 4 / scaleNorm);
-            ctx.fill();
-            ctx.stroke();
-
-            ctx.fillStyle = "#f8fafc";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(label, node.x, boxY + boxH / 2);
-          }}
+          ctx.fillStyle = "#f8fafc";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, node.x, boxY + boxH / 2);
 
           ctx.restore();
         }})
@@ -976,9 +956,9 @@ def export_viz_html(
           }}
         }});
 
-      Graph.d3Force("charge").strength(-260);
-      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 115 : 68));
-      Graph.d3Force("collide", createCollisionForce(24));
+      Graph.d3Force("charge").strength(-310);
+      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 120 : 92));
+      Graph.d3Force("collide", createCollisionForce(28));
       setTimeout(() => {{
         if (!didInitialFit) {{
           didInitialFit = true;
