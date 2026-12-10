@@ -947,17 +947,12 @@ def export_viz_html(
           return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.16)";
         }})
         .linkWidth((link) => (highlightLinks.has(link) ? 2.3 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.8 : 0.8))
-        .linkDirectionalParticles((link) => {{
-          const active = hoverNode || selectedNode;
-          if (active) return highlightLinks.has(link) ? 4 : 0;
-          return (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 3 : 0;
-        }})
-        .linkDirectionalParticleSpeed((link) => (highlightLinks.has(link) ? 0.0085 : 0.006))
-        .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 3.2 : 2.3))
-        .linkDirectionalParticleColor((link) => (link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#f8fafc"))
-        .linkCanvasObjectMode((link) => (highlightLinks.has(link) || hoverLink === link ? "after" : undefined))
+        .linkDirectionalParticles(0)
+        .linkCanvasObjectMode((link) => (highlightLinks.has(link) || hoverLink === link || link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" ? "after" : undefined))
         .linkCanvasObject((link, ctx, globalScale) => {{
-          if (!highlightLinks.has(link) && hoverLink !== link) return;
+          const active = hoverNode || selectedNode;
+          const isImportant = link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH";
+          if (!highlightLinks.has(link) && hoverLink !== link && (active || !isImportant)) return;
           const s = link.source;
           const t = link.target;
           if (!s || !t || s.x == null || t.x == null) return;
