@@ -833,11 +833,37 @@ def export_viz_html(
       return force;
     }}
 
+    function createPullCenterForce(strength = 0.045) {{
+      let forceNodes = [];
+      function force(alpha) {{
+        const k = strength * alpha;
+        for (let i = 0; i < forceNodes.length; i++) {{
+          const n = forceNodes[i];
+          if (n.fx != null || n.fy != null) continue;
+          n.vx = (n.vx || 0) - (n.x || 0) * k;
+          n.vy = (n.vy || 0) - (n.y || 0) * k;
+        }}
+      }}
+      force.initialize = (n) => {{ forceNodes = n || []; }};
+      return force;
+    }}
+
     let didInitialFit = false;
+    function scheduleFit(delayMs = 550) {{
+      didInitialFit = false;
+      setTimeout(() => {{
+        if (!didInitialFit && Graph) {{
+          didInitialFit = true;
+          Graph.zoomToFit(480, 88);
+        }}
+      }}, delayMs);
+    }}
     if (typeof ForceGraph !== "undefined") {{
+      const initData = prepareGraphData("all");
+      document.getElementById("stats").textContent = initData.nodes.length + " nodes · " + initData.links.length + " edges";
       Graph = ForceGraph()(wrap)
         .backgroundColor("#08090c")
-        .graphData(prepareGraphData("all"))
+        .graphData(initData)
         .nodeRelSize(6)
         .d3AlphaDecay(0.035)
         .d3VelocityDecay(0.4)
@@ -951,19 +977,15 @@ def export_viz_html(
         .onEngineStop(() => {{
           if (!didInitialFit) {{
             didInitialFit = true;
-            Graph.zoomToFit(450, 64);
+            Graph.zoomToFit(480, 88);
           }}
         }});
 
-      Graph.d3Force("charge").strength(-310);
-      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 120 : 92));
-      Graph.d3Force("collide", createCollisionForce(28));
-      setTimeout(() => {{
-        if (!didInitialFit) {{
-          didInitialFit = true;
-          Graph.zoomToFit(450, 64);
-        }}
-      }}, 550);
+      Graph.d3Force("charge").strength(-270);
+      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 115 : 85));
+      Graph.d3Force("collide", createCollisionForce(27));
+      Graph.d3Force("pullCenter", createPullCenterForce(0.055));
+      scheduleFit(600);
     }} else {{
       document.getElementById("inspector").textContent = "ForceGraph CDN unavailable offline — open main ClauseGraph Workspace to inspect rules.";
     }}
@@ -1000,8 +1022,11 @@ def export_viz_html(
         selectedNode = null;
         refreshHighlights(null);
         updateProvenance(null);
-        Graph.graphData(prepareGraphData(btn.dataset.filter));
-        setTimeout(() => Graph.zoomToFit(500, 48), 420);
+        const nextData = prepareGraphData(btn.dataset.filter);
+        document.getElementById("stats").textContent = nextData.nodes.length + " nodes · " + nextData.links.length + " edges";
+        didInitialFit = false;
+        Graph.graphData(nextData);
+        scheduleFit(650);
       }});
     }});
 
