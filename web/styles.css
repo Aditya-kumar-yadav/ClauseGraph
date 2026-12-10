@@ -67,6 +67,24 @@ body {
 }
 
 .brand { display: flex; align-items: center; gap: 9px; }
+.brand-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: 8px;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+.brand-home:hover { background: rgba(255, 255, 255, 0.06); }
+.fc-add {
+  color: #ffffff !important;
+  font-weight: 600 !important;
+}
 .brand-icon { width: 18px; height: 18px; color: #ffffff; }
 .brand-name { font-family: var(--sans); font-weight: 700; font-size: 14.5px; letter-spacing: -0.025em; }
 .mono-pill, .mono-sm, .nc-badge, .fv-pill, .ring-pct, .bench-table { font-variant-numeric: tabular-nums; }

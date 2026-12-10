@@ -3795,6 +3795,10 @@ async function exportAuditReport() {
   });
 
   document.getElementById("btn-empty-demo").addEventListener("click", () => runTrap("trap1"));
+  const brandHomeBtn = document.getElementById("btn-brand-home");
+  if (brandHomeBtn) brandHomeBtn.addEventListener("click", clearCanvas);
+  const floatAddBtn = document.getElementById("btn-float-add");
+  if (floatAddBtn) floatAddBtn.addEventListener("click", () => setModalOpen(true, "file"));
   document.getElementById("btn-clear-canvas").addEventListener("click", clearCanvas);
 
   const vizLink = document.querySelector(".cp-rail-ext");
