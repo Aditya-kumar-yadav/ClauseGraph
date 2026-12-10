@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=52" />
+  <link rel="stylesheet" href="/static/styles.css?v=64" />
 </head>
 <body>
   <header class="topbar">
@@ -93,30 +93,31 @@
         </div>
       </div>
 
-      <!-- JUDGE TOOLS HOVER DROPDOWN -->
-      <div class="nav-dd" id="dd-tools">
-        <button class="top-btn dd-trigger" type="button">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
-          <span>Tools</span>
-          <span class="pct">100%</span>
-          <svg class="ic-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polyline points="6 9 12 15 18 9"/></svg>
-        </button>
-        <div class="dd-menu dd-menu-right">
-          <div class="dd-caption">Judge Proof &amp; Exports</div>
-          <button id="btn-open-judge" class="dd-item" type="button">
-            <span class="dd-row"><strong>24-Case Benchmark &amp; Cypher</strong><span class="dd-tag t-green">100%</span></span>
-            <small>45.8% Vector RAG vs. 100.0% Relate Graph</small>
-          </button>
-          <a href="/api/viz-html" target="_blank" class="dd-item">
-            <span class="dd-row"><strong>Full Lineage Graph ↗</strong><span class="dd-tag">LR</span></span>
-            <small>Dark Left-to-Right Relate explorer (68n / 176e)</small>
-          </a>
-        </div>
-      </div>
+      <button id="btn-ultimate-workspace" class="ultimate-btn" type="button" title="Open Workspace: Evidence, All Clashes, Docs & Rules, Judge Proof (Ctrl+K)">
+        <span class="ult-shine" aria-hidden="true"></span>
+        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>Workspace</span>
+        <span class="ult-kbd">⌘K</span>
+      </button>
 
-      <button id="btn-analyze" class="top-btn top-btn-white" type="button">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
-        Scan Clashes
+      <button id="btn-github-hold" class="hold-btn" type="button" data-url="https://github.com/Aditya-kumar-yadav/ClauseGraph" title="Press and hold to open ClauseGraph on GitHub">
+        <span class="hold-wave-layer" aria-hidden="true">
+          <svg class="hold-wave-svg" viewBox="0 0 24 40" preserveAspectRatio="none">
+            <path class="hold-wave-path" d="M0,0 L12,0 Q18,10 12,20 Q6,30 12,40 L0,40 Z" />
+          </svg>
+        </span>
+        <span class="hold-txt-layer hold-base-txt">
+          <svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+          </svg>
+          <span class="hold-label">Hold for GitHub</span>
+        </span>
+        <span class="hold-txt-layer hold-fill-txt" aria-hidden="true">
+          <svg class="ic" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+          </svg>
+          <span class="hold-label">Hold for GitHub</span>
+        </span>
       </button>
     </div>
   </header>
@@ -266,6 +267,11 @@
           <div class="cp-rail-label">Sources ›</div>
           <div id="cp-rail-sources" class="cp-rail-list"></div>
         </div>
+
+        <a href="/api/viz-html" target="_blank" rel="noopener noreferrer" class="cp-rail-ext">
+          <span>Full Lineage Graph</span>
+          <span>↗</span>
+        </a>
       </aside>
 
       <div class="cp-main">
@@ -432,6 +438,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=52"></script>
+  <script src="/static/app.js?v=64"></script>
 </body>
 </html>
