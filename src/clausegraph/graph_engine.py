@@ -652,6 +652,117 @@ def export_viz_html(
       box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
     }}
     .inspector code {{ font-family: "Geist Mono", monospace; color: #ffffff; font-size: 11px; }}
+    .dwell-card {{
+      position: fixed;
+      z-index: 35;
+      width: 380px;
+      max-width: calc(100vw - 32px);
+      background: rgba(11, 12, 16, 0.96);
+      backdrop-filter: blur(14px);
+      border: 1px solid #2e3240;
+      border-radius: 12px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.68);
+      color: #e4e4e7;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow: hidden;
+      opacity: 1;
+      transform: translateY(0);
+      transition: opacity 0.18s ease, transform 0.18s ease;
+    }}
+    .dwell-card.hidden {{
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+    }}
+    .dwell-head {{
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 12px;
+      background: #14161e;
+      border-bottom: 1px solid #242836;
+    }}
+    .dwell-title-wrap {{ display: flex; align-items: center; gap: 8px; min-width: 0; }}
+    .dwell-dot {{ width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }}
+    .dwell-id {{
+      font-family: "Geist Mono", monospace;
+      font-weight: 700;
+      font-size: 12.5px;
+      color: #ffffff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }}
+    .dwell-head-right {{ display: flex; align-items: center; gap: 6px; flex-shrink: 0; }}
+    .dwell-badge {{
+      font-family: "Geist Mono", monospace;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid currentColor;
+    }}
+    .dwell-close {{
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      border-radius: 6px;
+      width: 22px;
+      height: 22px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 13px;
+      line-height: 1;
+    }}
+    .dwell-close:hover {{ background: rgba(239, 68, 68, 0.28); color: #ffffff; }}
+    .dwell-body {{ padding: 11px 13px; display: flex; flex-direction: column; gap: 8px; }}
+    .dwell-meta {{
+      font-family: "Geist Mono", monospace;
+      font-size: 10.5px;
+      color: #94a3b8;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }}
+    .dwell-text {{
+      color: #e4e4e7;
+      font-size: 12px;
+      line-height: 1.52;
+      max-height: 145px;
+      overflow-y: auto;
+      padding: 8px 10px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid #222634;
+      border-radius: 8px;
+    }}
+    .dwell-edges {{
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 120px;
+      overflow-y: auto;
+    }}
+    .dwell-edge-row {{
+      font-family: "Geist Mono", monospace;
+      font-size: 10.5px;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }}
+    .dwell-edge-rel {{
+      font-weight: 700;
+      font-size: 9.5px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: rgba(148, 163, 184, 0.14);
+      color: #f8fafc;
+      flex-shrink: 0;
+    }}
   </style>
 </head>
 <body>
@@ -672,8 +783,9 @@ def export_viz_html(
     </div>
   </div>
   <div id="graph-wrap"></div>
+  <div id="dwell-card" class="dwell-card hidden"></div>
   <div id="inspector" class="inspector">
-    Hover any node to spotlight its connected lineage; click to glide smoothly and inspect provenance.
+    Hover to spotlight; click a node to focus, click again for full info.
   </div>
   <div class="legend">
     <span class="lg-item"><i class="lg-dot" style="background:#94a3b8;box-shadow:0 0 6px #94a3b8"></i>Doc</span>
@@ -766,12 +878,110 @@ def export_viz_html(
     }}
 
     const wrap = document.getElementById("graph-wrap");
+    const dwellCard = document.getElementById("dwell-card");
     let hoverNode = null;
     let hoverLink = null;
     let selectedNode = null;
+    let dwellNode = null;
+    let lastMouse = {{ x: window.innerWidth / 2, y: window.innerHeight / 2 }};
     const neighbors = new Set();
     const highlightLinks = new Set();
     let Graph = null;
+
+    wrap.addEventListener("mousemove", (e) => {{
+      lastMouse = {{ x: e.clientX, y: e.clientY }};
+    }});
+
+    function escapeHtml(str) {{
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }}
+
+    function hideDwellCard() {{
+      dwellNode = null;
+      dwellCard.classList.add("hidden");
+    }}
+
+    function showDwellCard(node) {{
+      if (!node) return;
+      dwellNode = node;
+      const color = getNodeColor(node);
+      const title = node.type === "Document" ? (node.file_name || node.id) : node.id;
+      const badge = node.type === "Clause" ? (node.effect || "RULE") : node.type.toUpperCase();
+
+      const metaParts = [];
+      if (node.title && node.title !== title) metaParts.push(escapeHtml(node.title));
+      if (node.file_name) {{
+        metaParts.push(escapeHtml(node.file_name + (node.line_ref ? ":" + node.line_ref : "")));
+      }} else if (node.label && node.label !== title) {{
+        metaParts.push(escapeHtml(node.label));
+      }}
+      if (node.priority != null) metaParts.push("priority: " + escapeHtml(node.priority));
+
+      const relRows = [];
+      RAW.edges.forEach((e) => {{
+        const s = typeof e.source === "object" ? e.source.id : e.source;
+        const t = typeof e.target === "object" ? e.target.id : e.target;
+        if (s === node.id) {{
+          relRows.push({{ rel: e.type + " →", peer: t, type: e.type }});
+        }} else if (t === node.id) {{
+          relRows.push({{ rel: "← " + e.type, peer: s, type: e.type }});
+        }}
+      }});
+
+      const edgesHtml = relRows.slice(0, 12).map((r) => {{
+        const relColor = r.type === "OVERRIDES" ? "#fbbf24" : r.type === "CONFLICTS_WITH" ? "#f87171" : "#f8fafc";
+        return "<div class='dwell-edge-row'><span class='dwell-edge-rel' style='color:" + relColor + "'>" + escapeHtml(r.rel) + "</span><span>" + escapeHtml(r.peer) + "</span></div>";
+      }}).join("");
+
+      const moreCount = relRows.length > 12 ? "<div class='dwell-meta'>+" + (relRows.length - 12) + " more connections</div>" : "";
+      const bodyText = node.text
+        ? "<div class='dwell-text'>" + escapeHtml(node.text) + "</div>"
+        : (node.description ? "<div class='dwell-text'>" + escapeHtml(node.description) + "</div>" : "");
+
+      dwellCard.innerHTML =
+        "<div class='dwell-head'>" +
+          "<div class='dwell-title-wrap'>" +
+            "<span class='dwell-dot' style='background:" + color + "'></span>" +
+            "<span class='dwell-id'>" + escapeHtml(title) + "</span>" +
+          "</div>" +
+          "<div class='dwell-head-right'>" +
+            "<span class='dwell-badge' style='color:" + color + "'>" + escapeHtml(badge) + "</span>" +
+            "<button class='dwell-close' id='dwell-close-btn' title='Close'>×</button>" +
+          "</div>" +
+        "</div>" +
+        "<div class='dwell-body'>" +
+          (metaParts.length ? "<div class='dwell-meta'>" + metaParts.join(" · ") + "</div>" : "") +
+          bodyText +
+          (edgesHtml ? "<div class='dwell-edges'>" + edgesHtml + "</div>" : "") +
+          moreCount +
+        "</div>";
+
+      const closeBtn = document.getElementById("dwell-close-btn");
+      if (closeBtn) closeBtn.addEventListener("click", hideDwellCard);
+
+      dwellCard.classList.remove("hidden");
+
+      let sx = lastMouse.x + 18;
+      let sy = lastMouse.y + 18;
+      if (Graph && Number.isFinite(node.x) && Number.isFinite(node.y)) {{
+        const sc = Graph.graph2ScreenCoords(node.x, node.y);
+        if (sc && Number.isFinite(sc.x) && Number.isFinite(sc.y)) {{
+          sx = sc.x + 24;
+          sy = sc.y - 20;
+        }}
+      }}
+      const cw = dwellCard.offsetWidth || 380;
+      const ch = dwellCard.offsetHeight || 220;
+      if (sx + cw > window.innerWidth - 16) sx = Math.max(16, (sx - 48) - cw);
+      if (sy + ch > window.innerHeight - 16) sy = window.innerHeight - ch - 16;
+      if (sy < 64) sy = 64;
+      dwellCard.style.left = Math.round(sx) + "px";
+      dwellCard.style.top = Math.round(sy) + "px";
+    }}
 
     function updateProvenance(node) {{
       const box = document.getElementById("inspector");
@@ -1061,15 +1271,37 @@ def export_viz_html(
           ctx.restore();
 
           if (hoverLink === link || (highlightLinks.has(link) && (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH"))) {{
-            const lx = mx;
-            const ly = my - 11 / Math.sqrt(globalScale);
-            const fontSize = Math.max(5, Math.min(10, 9.5 / Math.sqrt(globalScale)));
+            const chordX = (s.x + t.x) / 2;
+            const chordY = (s.y + t.y) / 2;
+            let nx = mx - chordX;
+            let ny = my - chordY;
+            const nLen = Math.hypot(nx, ny);
+            if (nLen > 0.5) {{
+              nx /= nLen;
+              ny /= nLen;
+            }} else {{
+              nx = -dy / len;
+              ny = dx / len;
+              if (ny > 0) {{ nx = -nx; ny = -ny; }}
+            }}
+            const offset = 14 / Math.sqrt(globalScale);
+            const lx = mx + nx * offset;
+            const ly = my + ny * offset;
+            const fontSize = Math.max(5.5, Math.min(10, 9.2 / Math.sqrt(globalScale)));
             ctx.save();
             ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
             const edgeLbl = link.type;
             const tw = ctx.measureText(edgeLbl).width;
-            ctx.fillStyle = "#08090c";
-            ctx.fillRect(lx - tw / 2 - 4, ly - fontSize / 2 - 2, tw + 8, fontSize + 4);
+            const padX = 5 / Math.sqrt(globalScale);
+            const padY = 2.5 / Math.sqrt(globalScale);
+            const pillW = tw + padX * 2;
+            const pillH = fontSize + padY * 2;
+            ctx.fillStyle = "rgba(10, 12, 18, 0.90)";
+            ctx.strokeStyle = link.type === "OVERRIDES" ? "rgba(251, 191, 36, 0.45)" : "rgba(248, 113, 113, 0.45)";
+            ctx.lineWidth = 1 / Math.sqrt(globalScale);
+            drawRoundRect(ctx, lx - pillW / 2, ly - pillH / 2, pillW, pillH, 4 / Math.sqrt(globalScale));
+            ctx.fill();
+            ctx.stroke();
             ctx.fillStyle = chevCol;
             ctx.textAlign = "center";
             ctx.textBaseline = "middle";
@@ -1089,12 +1321,22 @@ def export_viz_html(
           if (Graph) Graph.zoom(Graph.zoom(), 0);
         }})
         .onNodeClick((node) => {{
+          if (selectedNode && selectedNode.id === node.id) {{
+            if (dwellCard.classList.contains("hidden")) {{
+              showDwellCard(node);
+            }} else {{
+              hideDwellCard();
+            }}
+            return;
+          }}
+          hideDwellCard();
           selectedNode = node;
           refreshHighlights(node);
           updateProvenance(node);
-          Graph.zoomToFit(550, 95, (n) => n.id === node.id || neighbors.has(n.id));
+          Graph.zoomToFit(600, 115, (n) => n.id === node.id || neighbors.has(n.id));
         }})
         .onBackgroundClick(() => {{
+          hideDwellCard();
           selectedNode = null;
           refreshHighlights(null);
           updateProvenance(null);

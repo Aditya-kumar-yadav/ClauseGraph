@@ -215,6 +215,34 @@ async function openDrawer(tabName) {
   if (cpBody) cpBody.scrollTop = 0;
   const activePane = document.getElementById(`dtab-${tabName}`);
   if (activePane) observeAnimatedContent(activePane);
+  if (tabName === "inspect" && selectedNodeId) {
+    focusEvidenceCardForNode(selectedNodeId);
+  }
+}
+
+function focusEvidenceCardForNode(nodeId) {
+  const box = document.getElementById("sidebar-evidence");
+  if (!box || !nodeId) return false;
+  box.querySelectorAll(".ev-card").forEach((c) => c.classList.remove("is-focused-node"));
+  box.querySelectorAll(".is-focus-tag").forEach((p) => p.remove());
+
+  const cleanId = String(nodeId).replace(/^clause-/, "");
+  const match = Array.from(box.querySelectorAll(".ev-card")).find(
+    (c) => c.dataset.nodeId === nodeId || c.dataset.clauseId === cleanId
+  );
+  if (!match) return false;
+  match.classList.add("is-focused-node");
+  const tagsRow = match.querySelector(".ev-tags-row");
+  if (tagsRow) {
+    const tag = document.createElement("span");
+    tag.className = "bento-pill is-focus-tag";
+    tag.textContent = "Selected Node";
+    tagsRow.prepend(tag);
+  }
+  setTimeout(() => {
+    match.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, 80);
+  return true;
 }
 
 function openUltimateWorkspace() {
@@ -302,6 +330,11 @@ function inspectWireInDrawer(w) {
 
 function inspectClauseInDrawer(clause) {
   const box = document.getElementById("sidebar-evidence");
+  selectedNodeId = `clause-${clause.id}`;
+  if (focusEvidenceCardForNode(selectedNodeId)) {
+    openDrawer("inspect");
+    return;
+  }
   const eff = String(clause.effect || "REQUIRE").toUpperCase();
   const isDeny = eff === "DENY";
   const dotCls = isDeny ? "red" : "green";
@@ -309,7 +342,7 @@ function inspectClauseInDrawer(clause) {
   const rejLabel = isDeny ? `<span class="ev-rej-note">Rejected</span>` : "";
   const titleText = clause.title && clause.title !== clause.id ? clause.title : clause.id;
   box.innerHTML = `
-    <div class="ev-card">
+    <div class="ev-card is-focused-node" data-clause-id="${esc(clause.id)}" data-node-id="clause-${esc(clause.id)}">
       <div class="ev-row-top">
         <span class="ev-row-title">
           <span class="ev-idx">00</span>
@@ -321,6 +354,7 @@ function inspectClauseInDrawer(clause) {
       </div>
       <div class="ev-body-text">${esc(clause.text)}</div>
       <div class="ev-tags-row">
+        <span class="bento-pill is-focus-tag">Selected Node</span>
         <span class="bento-pill is-hi">${esc(clause.id)}</span>
         <span class="bento-pill ${pillCls}">${isDeny ? "Rejected · DENY" : esc(eff)}</span>
         <span class="bento-pill">${esc(clause.section || "Clause")}</span>
@@ -1548,7 +1582,7 @@ function updateSidePanels(res, cmp = null) {
       ov.reason && !/^Extracted from\s+/i.test(ov.reason.trim())
         ? `<div class="ev-body-text">${esc(ov.reason)}</div>`
         : "";
-    evHtml += `<div class="ev-card">
+    evHtml += `<div class="ev-card" data-clause-id="${esc(c.id)}" data-node-id="clause-${esc(c.id)}">
       <div class="ev-row-top">
         <span class="ev-row-title">
           <span class="ev-idx">${idx}</span>
@@ -1574,7 +1608,7 @@ function updateSidePanels(res, cmp = null) {
     const rejNote = isDeny ? `<span class="ev-rej-note">Rejected</span>` : "";
     const cite = `${c.file_name}:${c.line_ref}`;
     const heading = c.title && c.title !== c.id ? c.title : c.id;
-    evHtml += `<div class="ev-card">
+    evHtml += `<div class="ev-card" data-clause-id="${esc(c.id)}" data-node-id="clause-${esc(c.id)}">
       <div class="ev-row-top">
         <span class="ev-row-title">
           <span class="ev-idx">${idx}</span>
@@ -1853,7 +1887,7 @@ async function runAskQuestion(overrideQuestion = null) {
 
   const typingDiv = document.createElement("div");
   typingDiv.className = "chat-thinking";
-  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" aria-hidden="true"></span><span>Traversing Relate graph &amp; verifying citations…</span>`;
+  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" aria-hidden="true"><i class="ai-eye"></i><i class="ai-eye"></i></span><span>Traversing Relate graph &amp; verifying citations…</span>`;
   box.appendChild(typingDiv);
   box.scrollTop = box.scrollHeight;
 
@@ -2020,7 +2054,7 @@ function appendBotAnswerTurn(data) {
   botDiv.className = "chat-msg";
   botDiv.innerHTML = `
     <div class="chat-bot-row">
-      <span class="solver-orb solver-orb-sm" aria-hidden="true"></span>
+      <span class="solver-orb solver-orb-sm" aria-hidden="true"><i class="ai-eye"></i><i class="ai-eye"></i></span>
       <div class="chat-bot-content">
         ${
           showMeta
@@ -2906,6 +2940,59 @@ async function restoreUploadedHomeGraph() {
   }
 }
 
+let botCacheBubbleTimer = null;
+async function runBotCacheCompile(doRequestFn, fileName = "policy_pack.pdf") {
+  const dock = document.getElementById("edge-dock");
+  const bubble = document.getElementById("bot-cache-bubble");
+  const metaEl = document.getElementById("bot-cache-meta");
+  if (botCacheBubbleTimer) {
+    clearTimeout(botCacheBubbleTimer);
+    botCacheBubbleTimer = null;
+  }
+
+  setModalOpen(false);
+  closeDrawer();
+  document.body.classList.add("is-bot-cache-center");
+  if (dock) {
+    dock.classList.remove("is-cache-done");
+    dock.classList.add("is-cache-thinking");
+  }
+  if (metaEl) metaEl.textContent = `SHA-256 Cache Hit · Skipping LLM (${fileName})`;
+  if (bubble) bubble.classList.remove("hidden");
+
+  try {
+    const data = await doRequestFn();
+    renderUploadedPill();
+    await refreshGraphData();
+    uploadedHomeData = data;
+    await restoreUploadedHomeGraph();
+
+    if (dock) {
+      dock.classList.remove("is-cache-thinking");
+      dock.classList.add("is-cache-done");
+    }
+    if (metaEl) {
+      const rules = data?.clause_count ?? 0;
+      metaEl.textContent = `SHA-256 Cache Hit · 0 LLM calls · ${rules} rule${rules === 1 ? "" : "s"} loaded`;
+    }
+    botCacheBubbleTimer = setTimeout(() => {
+      document.body.classList.remove("is-bot-cache-center");
+      if (dock) dock.classList.remove("is-cache-done");
+      if (bubble) bubble.classList.add("hidden");
+    }, 2800);
+  } catch (err) {
+    document.body.classList.remove("is-bot-cache-center");
+    if (dock) dock.classList.remove("is-cache-thinking", "is-cache-done");
+    if (bubble) bubble.classList.add("hidden");
+    setModalOpen(true, "file");
+    const errEl = document.getElementById("modal-err");
+    if (errEl) {
+      errEl.textContent = err.message || "Compilation failed.";
+      errEl.classList.remove("hidden");
+    }
+  }
+}
+
 async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") {
   const modal = document.getElementById("upload-modal");
   modal.classList.add("is-loading-screen");
@@ -2979,8 +3066,10 @@ async function handleModalSubmit() {
     const localUrl = URL.createObjectURL(primary);
     const localText = !isImage && !isPdf ? await primary.text() : "";
     const batchLabel = files.length > 1 ? `${files.length} files (${primary.name} +${files.length - 1})` : primary.name;
+    const allCached = readyItems.every((i) => i.cacheHit === true);
+    const runner = allCached ? runBotCacheCompile : runUploadWithProgress;
 
-    await runUploadWithProgress(async () => {
+    await runner(async () => {
       const form = new FormData();
       files.forEach((f) => form.append("files", f));
       form.append("include_samples", "true");
@@ -3698,6 +3787,16 @@ async function bootstrap() {
     runAskQuestion(val);
   });
   document.getElementById("btn-chat-close").addEventListener("click", () => toggleChatPanel(false));
+  document.addEventListener("pointerdown", (e) => {
+    if (!chatPanelOpen) return;
+    const panel = document.getElementById("ai-chat-panel");
+    const dockBtn = document.getElementById("dock-chat");
+    const modal = document.getElementById("modal");
+    if (panel && panel.contains(e.target)) return;
+    if (dockBtn && dockBtn.contains(e.target)) return;
+    if (modal && !modal.classList.contains("hidden") && modal.contains(e.target)) return;
+    toggleChatPanel(false);
+  });
   document.getElementById("btn-chat-clear").addEventListener("click", () => {
     const box = document.getElementById("chat-messages");
     box.querySelectorAll(".chat-msg, .chat-thinking").forEach((el) => el.remove());

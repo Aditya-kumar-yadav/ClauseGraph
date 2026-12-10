@@ -2,6 +2,9 @@
 
 A local-first policy and contract contradiction debugger powered by **Relate by Neo4j**—exposing multi-hop exceptions, overrides, and compliance deadlocks that flat vector RAG misses.
 
+![ClauseGraph Start & Floating Solver](docs/screenshots/clausegraph-home.png)
+![ClauseGraph Lineage Constellation (68 nodes · 176 edges)](docs/screenshots/clausegraph-lineage.png)
+
 ---
 
 ## Use case
@@ -94,7 +97,11 @@ python tests/eval_benchmark.py
 clausegraph serve
 ```
 
-Open **http://127.0.0.1:8000** in your browser. Drop a PDF / PNG / JPG / TXT / Markdown / JSON policy file, toggle live conditions on the left-to-right node-wire canvas, click any wire for its Relate Cypher proof, ask grounded questions in **ClauseGraph Solver**, or run the 4 preset scenarios (`EU PII Override`, `Vendor DB Conflict`, `AI Gateway Loop`, `Non-EU Fallback`).
+Open **http://127.0.0.1:8000** in your browser:
+- **Multi-File Upload & SHA-256 Cache:** Drop multiple `.pdf`, `.png/.jpg/.webp`, `.md`, `.txt`, or `.json` files at once. Fast offline pre-scan runs immediately (`PyMuPDF` + `RapidOCR` / Windows OCR), and re-uploading a cached file triggers the centered **ClauseGraph Solver** bot (`"Oh, I have seen this before!"` with `0` LLM calls).
+- **4-Column Interactive Node Canvas:** Inspect Scenario Request → Precedence Tiers (`OVERRIDES` dashed amber wires) → Live Guard Toggles (`REQUIRES` / `UNLESS`) → Relate Graph Output (`ALLOWED` / `DENIED` in `<10 ms`), or click **•••** on any card for a What-If Diff or Evidence spotlight.
+- **ClauseGraph Lineage (`/api/viz-html`):** Explore all 68 nodes & 176 edges in Cards or Dots mode (`All Nodes`, `Docs & Clauses`, `Overrides Only`); click once to isolate a node's lineage and click again to inspect full verbatim provenance.
+- **ClauseGraph Solver & Workspace (`⌘K`):** Ask natural-language questions, run side-by-side actor comparisons (`Compare Contractor vs FullTimeEmployee`), click **Simulate Minimal Fix** to toggle required safeguards directly on the canvas, inspect the **Split-Screen RAG vs. Relate** proof, or export a Markdown Audit Memo.
 
 ### 4. CLI & MCP usage
 
