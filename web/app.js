@@ -1168,7 +1168,7 @@ function clearCanvas() {
   document.getElementById("dd-scenario-label").textContent = "Scenarios";
 }
 
-let _fvActiveBranch = "verdict";
+let _fvActiveBranch = null;
 
 function updateSidePanels(res, cmp = null) {
   document.getElementById("empty-canvas").classList.add("hidden");
@@ -1292,7 +1292,7 @@ function updateSidePanels(res, cmp = null) {
 
   const BRANCH_GROUPS = [
     {
-      label: "Active Check",
+      label: "Relate Proof",
       open: true,
       children: [
         {
@@ -1412,6 +1412,12 @@ function updateSidePanels(res, cmp = null) {
 
     const pane = document.getElementById("fv-detail-pane");
     if (!pane) return;
+    if (!branchVal) {
+      pane.classList.add("hidden");
+      pane.innerHTML = "";
+      return;
+    }
+    pane.classList.remove("hidden");
 
     if (branchVal === "evidence") {
       pane.innerHTML = evidencePaneHtml;
@@ -1457,7 +1463,7 @@ function updateSidePanels(res, cmp = null) {
         fv.classList.remove("is-open");
         openDrawer("docs");
       } else {
-        renderDetailPane(val);
+        renderDetailPane(val === _fvActiveBranch ? null : val);
       }
     });
   });
@@ -1470,6 +1476,8 @@ function updateSidePanels(res, cmp = null) {
       trigBtn.setAttribute("aria-expanded", String(open));
       if (open) {
         fv.querySelectorAll(".bm-group.is-open").forEach((grp) => syncPaths(grp, true));
+      } else {
+        renderDetailPane(null);
       }
     });
   }
