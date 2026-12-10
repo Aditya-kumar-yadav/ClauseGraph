@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=64" />
+  <link rel="stylesheet" href="/static/styles.css?v=79" />
 </head>
 <body>
   <header class="topbar">
@@ -110,13 +110,13 @@
           <svg class="ic" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
           </svg>
-          <span class="hold-label">Hold for GitHub</span>
+          <span class="hold-label">GitHub</span>
         </span>
         <span class="hold-txt-layer hold-fill-txt" aria-hidden="true">
           <svg class="ic" viewBox="0 0 24 24" fill="currentColor">
             <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11.03 11.03 0 0 1 5.76 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.55-.01 2.8-.01 3.18 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
           </svg>
-          <span class="hold-label">Hold for GitHub</span>
+          <span class="hold-label">GitHub</span>
         </span>
       </button>
     </div>
@@ -313,61 +313,57 @@
     </div>
   </div>
 
-  <!-- UNIFIED UPLOAD / PASTE / CIRCULAR PROGRESS MODAL -->
+  <!-- UNIFIED MULTI-FILE UPLOAD / PASTE MODAL -->
   <div id="upload-modal" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="up-card">
-      <button id="btn-close-modal" class="up-close" type="button" title="Close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
-      </button>
-
-      <div id="modal-input-view">
-        <div class="up-header">
-          <div>
-            <h3>Upload Policy File</h3>
-            <p>Compile contracts or rules directly into your local Relate graph</p>
-          </div>
-          <div class="up-seg">
-            <button id="mode-file-btn" class="up-seg-btn active" type="button">File</button>
+    <div class="up-shell">
+      <div id="modal-input-view" class="up-stage">
+        <div class="up-title-block">
+          <button id="btn-close-modal" class="up-close up-close-corner" type="button" title="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+          <h3>Upload Files</h3>
+          <p>Drop multiple PDFs, images, or contract policies into Relate.</p>
+          <div class="up-seg up-seg-center">
+            <button id="mode-file-btn" class="up-seg-btn active" type="button">Files</button>
             <button id="mode-paste-btn" class="up-seg-btn" type="button">Paste</button>
           </div>
         </div>
 
-        <div id="pane-file">
-          <label id="drop-zone" class="up-dropzone">
-            <input id="file-input" type="file" accept=".pdf,.md,.txt,.json,.png,.jpg,.jpeg,.webp" hidden />
-            <div class="up-cloud">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
-                <path d="M16 16l-4-4-4 4"/>
-                <path d="M12 12v9"/>
-                <path d="M20.39 18.39A5 5 0 0 0 18 9h-1.26A8 8 0 1 0 3 16.3"/>
-              </svg>
+        <div class="up-card">
+          <div id="pane-file">
+            <label id="drop-zone" class="up-dropzone">
+              <input id="file-input" type="file" multiple accept=".pdf,.md,.txt,.json,.png,.jpg,.jpeg,.webp" hidden />
+              <div class="up-box-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                  <polyline points="17 8 12 3 7 8"/>
+                  <line x1="12" y1="3" x2="12" y2="15"/>
+                </svg>
+              </div>
+              <strong>Drop your files here or browse</strong>
+              <span>Max file size up to 5 MB · PDF, PNG, JPG, MD, TXT, JSON</span>
+            </label>
+
+            <div id="upload-queue-wrap" class="up-queue-wrap hidden">
+              <div class="up-queue-head">
+                <span>Uploads</span>
+                <button id="btn-clear-queue" class="up-clear-link" type="button">Clear all</button>
+              </div>
+              <div id="upload-queue-list" class="up-queue-list"></div>
             </div>
-            <strong>Drag your file here</strong>
-            <span>or click to browse</span>
-            <div class="up-file-row">
-              <span class="up-choose-pill">Choose file</span>
-              <span id="chosen-file-name" class="up-chosen-name">No file chosen</span>
-            </div>
-          </label>
+          </div>
+
+          <div id="pane-paste" class="hidden">
+            <input id="paste-filename" type="text" value="Emergency_Addendum.md" style="margin-bottom:8px" />
+            <textarea id="paste-text" rows="8" placeholder="Paste Markdown clauses or contract text..."></textarea>
+          </div>
+
+          <div id="modal-err" class="up-err hidden"></div>
         </div>
 
-        <div id="pane-paste" class="hidden">
-          <input id="paste-filename" type="text" value="Emergency_Addendum.md" style="margin-bottom:8px" />
-          <textarea id="paste-text" rows="8" placeholder="Paste Markdown clauses or contract text..."></textarea>
-        </div>
-
-        <div class="up-meta">
-          <div><span>Supported formats:</span> <code>PDF, MD, TXT, JSON, PNG/JPG</code></div>
-          <div><span>Target store:</span> <code>data/policies.rl</code></div>
-        </div>
-
-        <div id="modal-err" class="up-err hidden"></div>
-
-        <div id="up-footer" class="up-footer hidden">
-          <button id="btn-modal-submit" class="up-submit" type="button">
-            <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            Upload &amp; Compile
-          </button>
+        <div id="up-footer" class="up-pill-actions">
+          <button id="btn-modal-back" class="up-pill-back" type="button">Back</button>
+          <button id="btn-modal-submit" class="up-pill-next" type="button" disabled>Next</button>
         </div>
       </div>
 
@@ -438,6 +434,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=64"></script>
+  <script src="/static/app.js?v=79"></script>
 </body>
 </html>

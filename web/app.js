@@ -1934,10 +1934,277 @@ const SAMPLE_PASTE_MD = `# Emergency Addendum
 ALLOW Contractor ExportCustomerPII during EmergencyIncidentDeclared. OVERRIDES PRIV-9.3, REM-3.6. REQUIRES WrittenCISOApproval.
 `;
 
-let pendingFile = null;
+let pendingFiles = []; // Array<{ id, file, status, pct, sub, clauseCount, cacheHit }>
 let modalTab = "file"; // "file" | "paste"
 let uploadedAsset = null; // { name, meta, objectUrl, isImage, previewText }
 const RING_CIRC = 2 * Math.PI * 102; // 640.88
+
+function formatFileBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function updateQueueCompileButton() {
+  const nextBtn = document.getElementById("btn-modal-submit");
+  if (!nextBtn || modalTab !== "file") return;
+  const scanningCount = pendingFiles.filter((item) => item.status === "scanning").length;
+  const readyCount = pendingFiles.filter((item) => item.status === "ready").length;
+  nextBtn.disabled = pendingFiles.length === 0 || scanningCount > 0 || readyCount === 0;
+  if (scanningCount > 0) {
+    nextBtn.textContent = "Pre-scanning…";
+  } else if (readyCount > 1) {
+    nextBtn.textContent = `Compile (${readyCount})`;
+  } else {
+    nextBtn.textContent = "Compile";
+  }
+}
+
+function fileTagClass(ext) {
+  if (ext === "PDF") return "tag-pdf";
+  if (["PNG", "JPG", "JPEG", "WEBP"].includes(ext)) return "tag-img";
+  return "tag-txt";
+}
+
+function collapseQueueRow(rowEl, qid) {
+  if (!rowEl || rowEl.dataset.deleting === "1") return;
+  rowEl.dataset.deleting = "1";
+  rowEl.style.height = `${rowEl.offsetHeight}px`;
+  void rowEl.offsetHeight;
+  rowEl.classList.add("is-collapsing");
+  rowEl.style.height = "0px";
+  rowEl.style.marginBottom = "-8px";
+  setTimeout(() => {
+    pendingFiles = pendingFiles.filter((x) => x.id !== qid);
+    renderUploadQueue();
+  }, 220);
+}
+
+function updateQueueRowInPlace(item) {
+  const listEl = document.getElementById("upload-queue-list");
+  if (!listEl) return;
+  const rowEl = Array.from(listEl.children).find((el) => el.dataset.qid === item.id);
+  if (!rowEl) {
+    renderUploadQueue();
+    return;
+  }
+  const isScanning = item.status === "scanning";
+  const isReady = item.status === "ready";
+  const isError = item.status === "error";
+  rowEl.classList.toggle("is-error", isError);
+
+  const statusEl = rowEl.querySelector(".up-q-status");
+  if (statusEl) {
+    statusEl.className = `up-q-status ${isReady ? "is-done" : isError ? "is-err" : ""}`;
+    statusEl.innerHTML = isScanning
+      ? `${item.pct}%`
+      : isReady
+      ? `<span class="up-q-chk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="20 6 9 17 4 12"/></svg></span><span>Completed</span>`
+      : `<span>Error</span>`;
+  }
+  const fillEl = rowEl.querySelector(".up-q-fill");
+  if (fillEl) {
+    fillEl.className = `up-q-fill ${isReady ? "is-done" : isError ? "is-err" : ""}`;
+    fillEl.style.width = isReady ? "100%" : `${Math.min(100, Math.max(6, item.pct))}%`;
+  }
+  const subEl = rowEl.querySelector(".up-q-sub");
+  if (subEl) {
+    subEl.textContent = item.sub || "";
+    subEl.style.color = isError ? "#fca5a5" : "";
+  }
+  const actsEl = rowEl.querySelector(".up-q-actions");
+  if (actsEl) actsEl.classList.toggle("hidden", isScanning);
+  updateQueueCompileButton();
+}
+
+function triggerReplaceQueueItem(item) {
+  let repInput = document.getElementById("replace-file-input");
+  if (!repInput) {
+    repInput = document.createElement("input");
+    repInput.id = "replace-file-input";
+    repInput.type = "file";
+    repInput.accept = ".pdf,.md,.txt,.json,.png,.jpg,.jpeg,.webp";
+    repInput.hidden = true;
+    document.body.appendChild(repInput);
+  }
+  repInput.value = "";
+  repInput.onchange = () => {
+    const f = repInput.files && repInput.files[0];
+    if (!f) return;
+    item.file = f;
+    item.id = `${f.name}:${f.size}:${f.lastModified}:${Math.random().toString(36).slice(2, 6)}`;
+    item.status = "scanning";
+    item.pct = 0;
+    item.sub = `0 KB of ${formatFileBytes(f.size)} · Uploading…`;
+    renderUploadQueue();
+    prescanQueuedItem(item, Math.max(0, pendingFiles.indexOf(item)));
+  };
+  repInput.click();
+}
+
+function renderUploadQueue() {
+  const wrap = document.getElementById("upload-queue-wrap");
+  const listEl = document.getElementById("upload-queue-list");
+  if (!wrap || !listEl) return;
+
+  updateQueueCompileButton();
+
+  if (pendingFiles.length === 0) {
+    wrap.classList.add("hidden");
+    listEl.innerHTML = "";
+    return;
+  }
+
+  wrap.classList.remove("hidden");
+  listEl.innerHTML = "";
+  pendingFiles.forEach((item) => {
+    const f = item.file;
+    const ext = (f.name.split(".").pop() || "DOC").toUpperCase().slice(0, 4);
+    const isScanning = item.status === "scanning";
+    const isReady = item.status === "ready";
+    const isError = item.status === "error";
+
+    const rowEl = document.createElement("div");
+    rowEl.className = `up-q-card ${isError ? "is-error" : ""}`;
+    rowEl.dataset.qid = item.id;
+
+    const statusHtml = isScanning
+      ? `${item.pct}%`
+      : isReady
+      ? `<span class="up-q-chk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="20 6 9 17 4 12"/></svg></span><span>Completed</span>`
+      : `<span>Error</span>`;
+
+    const trashIconSvg = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`;
+
+    rowEl.innerHTML = `
+      <div class="up-doc-badge" aria-hidden="true">
+        <svg class="up-doc-svg" viewBox="0 0 32 40" fill="none">
+          <path d="M4 2C2.343 2 1 3.343 1 5V35C1 36.657 2.343 38 4 38H28C29.657 38 31 36.657 31 35V12L21 2H4Z" fill="#232632" stroke="#343848" stroke-width="1.2"/>
+          <path d="M21 2V9C21 10.657 22.343 12 24 12H31" fill="#323646" stroke="#343848" stroke-width="1.2"/>
+        </svg>
+        <span class="up-doc-tag ${fileTagClass(ext)}">${esc(ext)}</span>
+      </div>
+      <div class="up-q-body">
+        <div class="up-q-top">
+          <div class="up-q-name" title="${esc(f.name)}">${esc(f.name)}</div>
+          <span class="up-q-status ${isReady ? "is-done" : isError ? "is-err" : ""}">${statusHtml}</span>
+        </div>
+        <div class="up-q-track">
+          <div class="up-q-fill ${isReady ? "is-done" : isError ? "is-err" : ""}" style="width:${isReady ? 100 : Math.min(100, Math.max(6, item.pct))}%"></div>
+        </div>
+        <div class="up-q-foot">
+          <span class="up-q-sub" style="${isError ? "color:#fca5a5" : ""}">${esc(item.sub || `${formatFileBytes(f.size)} · Ready`)}</span>
+        </div>
+        <div class="up-q-actions ${isScanning ? "hidden" : ""}">
+          <button class="up-q-chip is-change" type="button">Change</button>
+          <button class="hold-btn hold-btn-danger is-hold-del" type="button" title="Press and hold to delete ${esc(f.name)}">
+            <span class="hold-wave-layer" aria-hidden="true">
+              <svg class="hold-wave-svg" viewBox="0 0 24 40" preserveAspectRatio="none">
+                <path class="hold-wave-path" d="M0,0 L12,0 Q18,10 12,20 Q6,30 12,40 L0,40 Z" />
+              </svg>
+            </span>
+            <span class="hold-txt-layer hold-base-txt">${trashIconSvg}<span class="hold-label">Hold to delete</span></span>
+            <span class="hold-txt-layer hold-fill-txt" aria-hidden="true">${trashIconSvg}<span class="hold-label">Hold to delete</span></span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    const chgBtn = rowEl.querySelector(".is-change");
+    if (chgBtn) chgBtn.addEventListener("click", (e) => { e.stopPropagation(); triggerReplaceQueueItem(item); });
+
+    const holdDelBtn = rowEl.querySelector(".is-hold-del");
+    if (holdDelBtn) {
+      attachHoldButton(holdDelBtn, {
+        holdMs: 1100,
+        releaseMs: 200,
+        resetAfterMs: 0,
+        waveAmp: 6,
+        defaultLabel: "Hold to delete",
+        doneLabel: "Deleted",
+        glowRgba: "229, 72, 77",
+        onHold: () => setTimeout(() => collapseQueueRow(rowEl, item.id), 240),
+      });
+    }
+
+    listEl.appendChild(rowEl);
+  });
+}
+
+function getFileCurveParams(fileName, index) {
+  let hash = (index + 1) * 31;
+  for (let i = 0; i < fileName.length; i++) {
+    hash = (hash * 37 + fileName.charCodeAt(i)) >>> 0;
+  }
+  const ceiling = 86 + (hash % 10);          // Unique cap between 86% and 95%
+  const lambda = 0.35 + ((hash % 40) / 100); // Unique speed between 0.35 and 0.74
+  const jitter = hash % 300;                 // Stagger start 0-300ms
+  return { ceiling, lambda, jitter };
+}
+
+function getStageLabel(pct, isComplete) {
+  if (isComplete) return "Completed";
+  if (pct < 35) return "Uploading…";
+  if (pct < 70) return "OCR Parsing…";
+  return "Extracting rules…";
+}
+
+async function prescanQueuedItem(item, index = 0) {
+  const f = item.file;
+  const totalKB = Math.max(1, Math.round(f.size / 1024));
+  const totalStr = formatFileBytes(f.size);
+  const { ceiling, lambda, jitter } = getFileCurveParams(f.name, index);
+  const startTime = performance.now();
+  const ctrl = new AbortController();
+  const abortTimer = setTimeout(() => ctrl.abort(), 28000);
+
+  const ticker = setInterval(() => {
+    if (item.status !== "scanning") {
+      clearInterval(ticker);
+      return;
+    }
+    const elapsedSec = Math.max(0, (performance.now() - startTime - jitter) / 1000);
+    const rawPct = ceiling * (1 - Math.exp(-lambda * elapsedSec));
+    const nextPct = Math.max(item.pct, Math.floor(rawPct));
+    item.pct = nextPct;
+    const loadedKB = Math.min(Math.max(0, totalKB - 1), Math.floor((totalKB * nextPct) / 100));
+    const stage = getStageLabel(nextPct, false);
+    item.sub = `${loadedKB} KB of ${totalStr} · ${stage}`;
+    updateQueueRowInPlace(item);
+  }, 120);
+
+  try {
+    const form = new FormData();
+    form.append("file", f);
+    const resp = await apiFetch("/api/prescan-file", { method: "POST", body: form, signal: ctrl.signal });
+    const data = await readJsonSafe(resp);
+    clearInterval(ticker);
+    clearTimeout(abortTimer);
+    if (!resp.ok) {
+      item.status = "error";
+      item.pct = 0;
+      item.sub = data.detail || "Pre-scan failed";
+      updateQueueRowInPlace(item);
+      return;
+    }
+    await new Promise((r) => setTimeout(r, (index % 4) * 90));
+    item.status = "ready";
+    item.pct = 100;
+    item.clauseCount = data.clause_count || 0;
+    item.cacheHit = Boolean(data.cache_hit);
+    const tag = data.cache_hit ? "SHA-256 Cache" : (data.engine || "offline");
+    item.sub = `${totalStr} of ${totalStr} · ${item.clauseCount} rule${item.clauseCount === 1 ? "" : "s"} (${tag})`;
+    updateQueueRowInPlace(item);
+  } catch (err) {
+    item.status = "error";
+    item.pct = 0;
+    item.sub = err.name === "AbortError" ? "Pre-scan timed out — remove & retry" : (err.message || "Pre-scan error");
+    updateQueueRowInPlace(item);
+  } finally {
+    clearInterval(ticker);
+    clearTimeout(abortTimer);
+  }
+}
 
 function renderUploadedPill() {
   const pill = document.getElementById("uploaded-pill");
@@ -1992,7 +2259,7 @@ function closePreviewModal() {
 }
 
 let _modalAnimTimer = null;
-function setModalOpen(isOpen, tab = "file", { fromPlus = false } = {}) {
+function setModalOpen(isOpen, tab = "file", { fromRect = null } = {}) {
   const modal = document.getElementById("upload-modal");
   const card = modal ? modal.querySelector(".up-card") : null;
   document.body.classList.toggle("modal-open", isOpen);
@@ -2003,23 +2270,58 @@ function setModalOpen(isOpen, tab = "file", { fromPlus = false } = {}) {
     _modalAnimTimer = null;
   }
   if (isOpen) {
-    modal.classList.remove("is-entering", "is-morphing");
-    void modal.offsetWidth;
-    modal.classList.add(fromPlus ? "is-morphing" : "is-entering");
-    const clearAnimClasses = () => {
-      modal.classList.remove("is-entering", "is-morphing");
-      _modalAnimTimer = null;
-    };
-    if (card) {
-      card.addEventListener("animationend", clearAnimClasses, { once: true });
-    }
-    _modalAnimTimer = setTimeout(clearAnimClasses, 320);
     document.getElementById("modal-input-view").classList.remove("hidden");
     document.getElementById("modal-loading-view").classList.add("hidden");
     document.getElementById("modal-err").classList.add("hidden");
     switchModalTab(tab);
+
+    modal.classList.remove("is-entering", "is-morphing");
+    void modal.offsetWidth;
+
+    if (fromRect && card) {
+      modal.classList.add("is-morphing");
+      const dstRect = card.getBoundingClientRect();
+      const dx = (fromRect.left + fromRect.width / 2) - (dstRect.left + dstRect.width / 2);
+      const dy = (fromRect.top + fromRect.height / 2) - (dstRect.top + dstRect.height / 2);
+      const sx = Math.max(0.18, fromRect.width / Math.max(1, dstRect.width));
+      const sy = Math.max(0.18, fromRect.height / Math.max(1, dstRect.height));
+
+      card.style.transition = "none";
+      card.style.transformOrigin = "center center";
+      card.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+      card.style.borderRadius = "26px";
+      card.style.opacity = "0.85";
+
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          card.style.transition = "transform 0.34s cubic-bezier(0.22, 1, 0.36, 1), border-radius 0.34s ease, opacity 0.24s ease";
+          card.style.transform = "none";
+          card.style.borderRadius = "";
+          card.style.opacity = "1";
+        });
+      });
+      _modalAnimTimer = setTimeout(() => {
+        card.style.transition = "";
+        card.style.transform = "";
+        card.style.transformOrigin = "";
+        card.style.opacity = "";
+        modal.classList.remove("is-morphing");
+        _modalAnimTimer = null;
+      }, 380);
+    } else {
+      modal.classList.add("is-entering");
+      _modalAnimTimer = setTimeout(() => {
+        modal.classList.remove("is-entering");
+        _modalAnimTimer = null;
+      }, 300);
+    }
   } else {
     modal.classList.remove("is-entering", "is-morphing");
+    if (card) {
+      card.style.transition = "";
+      card.style.transform = "";
+      card.style.opacity = "";
+    }
   }
 }
 
@@ -2029,18 +2331,19 @@ function launchPlusToUploadModal() {
   _plusAnimBusy = true;
   const plusBtn = document.getElementById("btn-hero-plus");
   const card = plusBtn ? plusBtn.closest(".empty-card") : null;
+  const fromRect = plusBtn ? plusBtn.getBoundingClientRect() : null;
   if (plusBtn) plusBtn.classList.add("is-expanding");
   if (card) card.classList.add("is-launching");
 
   setTimeout(() => {
-    setModalOpen(true, "file", { fromPlus: true });
-  }, 190);
+    setModalOpen(true, "file", { fromRect });
+  }, 130);
 
   setTimeout(() => {
     if (plusBtn) plusBtn.classList.remove("is-expanding");
     if (card) card.classList.remove("is-launching");
     _plusAnimBusy = false;
-  }, 620);
+  }, 520);
 }
 
 function switchModalTab(tab) {
@@ -2049,9 +2352,15 @@ function switchModalTab(tab) {
   document.getElementById("mode-paste-btn").classList.toggle("active", tab === "paste");
   document.getElementById("pane-file").classList.toggle("hidden", tab !== "file");
   document.getElementById("pane-paste").classList.toggle("hidden", tab !== "paste");
-  document.getElementById("btn-modal-submit").classList.toggle("hidden", tab === "file");
-  const upFooter = document.getElementById("up-footer");
-  if (upFooter) upFooter.classList.toggle("hidden", tab === "file");
+  const nextBtn = document.getElementById("btn-modal-submit");
+  if (nextBtn) {
+    if (tab === "paste") {
+      nextBtn.disabled = false;
+      nextBtn.textContent = "Compile";
+    } else {
+      renderUploadQueue();
+    }
+  }
   if (tab === "paste") {
     const area = document.getElementById("paste-text");
     if (!area.value.trim()) area.value = SAMPLE_PASTE_MD;
@@ -2111,51 +2420,272 @@ function setProgressRing(pct, labelText) {
   if (doneEl) doneEl.classList.toggle("hidden", clamped < 100);
 }
 
+function renderUploadedDocGraph(data) {
+  const upDoc = data.uploaded_doc;
+  const upDocs = data.uploaded_docs || (upDoc ? [upDoc] : []);
+  const clauses = (upDoc && upDoc.clauses) || [];
+  if (!clauses.length) return false;
+
+  closeDrawer();
+  document.getElementById("empty-canvas").classList.add("hidden");
+
+  const nodes = [];
+  const wires = [];
+  const isBatch = upDocs.length > 1;
+  const shown = clauses.slice(0, 4);
+  const overflowCount = Math.max(0, clauses.length - 4);
+  const fileName = isBatch ? `${upDocs.length} Files Batch` : (data.file || (upDoc && upDoc.file) || "Uploaded Document");
+
+  const rootRows = isBatch
+    ? upDocs.slice(0, 3).map((d, i) => ({
+        key: `Doc ${i + 1}`,
+        value: `${d.file} (${d.clause_count})`,
+        valClass: "v-muted",
+        outPort: i === 0 ? "up-doc-out" : undefined,
+        portColor: i === 0 ? "p-green" : undefined,
+      }))
+    : [
+        { key: "Source", value: (upDoc && upDoc.title) || fileName, valClass: "v-muted", outPort: "up-doc-out", portColor: "p-green" },
+        { key: "Cache", value: data.cache_hit ? "SHA-256 Hit ✓" : "Compiled ✓", valClass: "v-green" },
+      ];
+  if (isBatch && upDocs.length > 3) {
+    rootRows.push({ key: "More", value: `+${upDocs.length - 3} more files`, valClass: "v-muted" });
+  }
+
+  nodes.push({
+    id: "up-doc-root",
+    kind: "trigger",
+    floatTag: isBatch ? "Batch Upload" : "Uploaded",
+    x: 40,
+    y: 230,
+    headerIcon: NODE_ICONS.trigger,
+    headerTitle: fileName,
+    badge: `${clauses.length} RULES`,
+    badgeClass: "nb-allow",
+    rows: rootRows,
+    footerKey: "Store",
+    footerVal: data.cache_hit ? "SHA-256 Cache" : "data/policies.rl",
+    footerClass: "v-muted",
+  });
+
+  const baseY = Math.max(82, 260 - (shown.length * 244) / 2);
+  shown.forEach((c, idx) => {
+    const bCls = c.effect === "DENY" ? "nb-deny" : c.effect === "ALLOW" ? "nb-allow" : "nb-req";
+    const valCls = c.effect === "DENY" ? "v-red" : c.effect === "ALLOW" ? "v-green" : "v-amber";
+    const clauseY = baseY + idx * 244;
+    const subRows = [{ key: "Citation", value: `${c.file_name}:${c.line_ref}`, valClass: "v-muted" }];
+    if ((c.actors || []).length > 0) {
+      subRows.push({ key: "Actor", value: c.actors.slice(0, 2).join(", "), valClass: "v-green" });
+    }
+    if ((c.requires || []).length > 0) {
+      subRows.push({ key: "Requires", value: c.requires.join(", "), valClass: "v-blue" });
+    }
+    const rawSnippet = (c.text || c.title || "").trim();
+    const secLabel = c.section && !c.section.startsWith("Page ") ? c.section : c.title;
+    const tagPrefix = isBatch ? `${c.file_name} · ` : "";
+    nodes.push({
+      id: c.id,
+      kind: "clause",
+      floatTag: `${tagPrefix}${secLabel || c.file_name}`,
+      clause: c,
+      x: 410,
+      y: clauseY,
+      headerIcon: NODE_ICONS.clause,
+      headerTitle: c.id,
+      badge: c.effect || "RULE",
+      badgeClass: bCls,
+      rows: [
+        {
+          type: "stack",
+          key: "Extracted rule",
+          value: rawSnippet.slice(0, 56) + (rawSnippet.length > 56 ? "…" : ""),
+          inPort: `in-${c.id}`,
+          outPort: `out-${c.id}`,
+          portColor: c.effect === "DENY" ? "p-red" : c.effect === "ALLOW" ? "p-green" : "p-amber",
+        },
+      ],
+      subLabel: "Provenance",
+      subRows,
+      footerKey: "Effect",
+      footerVal: c.effect || "REQUIRE",
+      footerClass: valCls,
+    });
+
+    wires.push({
+      from: "up-doc-out",
+      to: `in-${c.id}`,
+      fromNode: "up-doc-root",
+      toNode: c.id,
+      isPrimary: true,
+      label: "CONTAINS",
+      color: WIRE_COLORS.TRIGGER,
+      kind: "normal",
+      reason: `${fileName} contains ${c.id} (${c.line_ref})`,
+    });
+    wires.push({
+      from: `out-${c.id}`,
+      to: "in-verdict",
+      fromNode: c.id,
+      toNode: "out-verdict",
+      isPrimary: true,
+      label: "INDEXED_IN",
+      color: c.effect === "DENY" ? WIRE_COLORS.VERDICT_DENY : WIRE_COLORS.VERDICT_ALLOW,
+      kind: "normal",
+      reason: `${c.id} indexed in Relate policies.rl`,
+    });
+  });
+
+  if (overflowCount > 0) {
+    nodes.push({
+      id: "cluster-overflow",
+      kind: "cluster",
+      floatTag: "Overflow",
+      clusterCard: true,
+      x: 410,
+      y: baseY + shown.length * 244,
+      headerIcon: NODE_ICONS.clause,
+      headerTitle: `+${overflowCount} Other Clauses`,
+      badge: "CLUSTER",
+      badgeClass: "nb-doc",
+      rows: [
+        { key: "Scope", value: "Click to view all extracted rules →", valClass: "v-amber", inPort: "in-overflow", portColor: "p-blue" },
+      ],
+    });
+    wires.push({
+      from: "up-doc-out",
+      to: "in-overflow",
+      fromNode: "up-doc-root",
+      toNode: "cluster-overflow",
+      isPrimary: false,
+      label: "COLLAPSED",
+      color: WIRE_COLORS.TRIGGER,
+      kind: "normal",
+      reason: `${overflowCount} more clauses in Evidence`,
+    });
+  }
+
+  nodes.push({
+    id: "out-verdict",
+    kind: "verdict",
+    floatTag: "Outcome",
+    verdictCard: true,
+    cardTone: "tone-allow",
+    x: 810,
+    y: 230,
+    headerIcon: NODE_ICONS.verdict,
+    headerTitle: "Relate Graph Ready",
+    badge: "INDEXED",
+    badgeClass: "nb-allow",
+    rows: [
+      { key: "Extracted", value: `${clauses.length} rules compiled`, valClass: "v-green", inPort: "in-verdict", portColor: "p-green" },
+    ],
+    subLabel: "Next Step",
+    subRows: [
+      { key: "Inspect", value: "Click ••• on any clause", valClass: "v-muted" },
+      { key: "Solver", value: "Ask questions on right", valClass: "v-muted" },
+    ],
+    footerKey: "Mode",
+    footerVal: data.cache_hit ? "SHA-256 Cache" : "Relate Cypher",
+  });
+
+  graphNodes = nodes;
+  graphWires = wires;
+  fitGraph();
+  renderNodesAndWires();
+  requestAnimationFrame(drawWires);
+
+  // Populate Evidence list & subtle floating pill (collapsed, non-blocking)
+  document.getElementById("sidebar-evidence").innerHTML = clauses
+    .map((c, idx) => `
+      <div class="ev-card">
+        <div class="ev-row-top">
+          <span class="ev-row-title">
+            <span class="ev-idx">${String(idx + 1).padStart(2, "0")}</span>
+            <span class="ev-name">${esc(c.title || c.id)}</span>
+            <span class="ev-dot ${c.effect === "DENY" ? "red" : "green"}"></span>
+          </span>
+          <span class="ev-file">${esc(c.file_name)}:${esc(c.line_ref)}</span>
+        </div>
+        <div class="ev-body-text">${esc(c.text)}</div>
+        <div class="ev-tags-row">
+          <span class="bento-pill is-hi">${esc(c.id)}</span>
+          <span class="bento-pill ${c.effect === "DENY" ? "is-red" : "is-green"}">${esc(c.effect)}</span>
+          <span class="bento-pill">${esc(c.section || "Document")}</span>
+        </div>
+      </div>`)
+    .join("");
+
+  const fv = document.getElementById("floating-verdict");
+  fv.classList.remove("hidden", "is-deny", "is-conflict", "is-open");
+  fv.classList.add("is-allow");
+  fv.innerHTML = `<button class="fv-pill-btn" type="button" title="Open extracted clauses in Evidence">
+    <span class="fv-pill-dot" aria-hidden="true"></span>
+    <span class="fv-pill-state">${esc(fileName)} · ${clauses.length} rules</span>
+    <span class="fv-pill-meta">${data.cache_hit ? "cached" : "compiled"}</span>
+  </button>`;
+  const pillBtn = fv.querySelector(".fv-pill-btn");
+  if (pillBtn) pillBtn.addEventListener("click", () => openDrawer("inspect"));
+  return true;
+}
+
 async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") {
   const modal = document.getElementById("upload-modal");
   modal.classList.add("is-loading-screen");
   document.getElementById("modal-input-view").classList.add("hidden");
   document.getElementById("modal-loading-view").classList.remove("hidden");
 
-  const ext = (fileName.split(".").pop() || "DOC").toUpperCase().slice(0, 4);
+  const ext = fileName.includes(" files (")
+    ? "BATCH"
+    : (fileName.split(".").pop() || "DOC").toUpperCase().slice(0, 4);
   const extEl = document.getElementById("load-ext-badge");
   const nameEl = document.getElementById("load-file-name");
   if (extEl) extEl.textContent = ext;
   if (nameEl) nameEl.textContent = fileName;
   setProgressRing(8, "Reading document clauses…");
 
-  let pct = 12;
+  const loadStart = performance.now();
+  let pct = 8;
   const ticker = setInterval(() => {
-    if (pct < 86) {
-      pct += pct < 40 ? 7 : 4;
-      const msg =
-        pct < 35
-          ? "Extracting actors, actions & overrides…"
-          : pct < 65
-          ? "Embedding 384-dim vectors…"
-          : "Compiling Relate .rl graph & vector index…";
-      setProgressRing(pct, msg);
-    }
-  }, 160);
+    const elapsed = (performance.now() - loadStart) / 1000;
+    const rawPct = 95 * (1 - Math.exp(-0.48 * elapsed));
+    pct = Math.max(pct, Math.floor(rawPct));
+    const msg =
+      pct < 35
+        ? "Extracting actors, actions & overrides…"
+        : pct < 68
+        ? "Embedding 384-dim vectors…"
+        : "Compiling Relate .rl graph & vector index…";
+    setProgressRing(pct, msg);
+  }, 120);
 
   try {
     const data = await doRequestFn();
     clearInterval(ticker);
-    setProgressRing(92, "Finalizing Relate store…");
-    await new Promise((r) => setTimeout(r, 220));
-    setProgressRing(100, "Compiled into data/policies.rl");
-    await new Promise((r) => setTimeout(r, 650));
+    setProgressRing(92, data.cache_hit ? "Loaded from SHA-256 cache ✓" : "Finalizing Relate store…");
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 140 : 220));
+    setProgressRing(100, data.cache_hit ? "Instant cache hit · data/policies.rl" : "Compiled into data/policies.rl");
+    await new Promise((r) => setTimeout(r, data.cache_hit ? 350 : 650));
 
     setModalOpen(false);
+    closeDrawer();
     renderUploadedPill();
     await refreshGraphData();
-    if (data.focus) {
+
+    const facets = (fullGraph && fullGraph.facets) || { actors: [], actions: [] };
+    if (
+      data.focus &&
+      facets.actors.includes(data.focus.actor) &&
+      facets.actions.includes(data.focus.action)
+    ) {
       currentState.actor = data.focus.actor;
       currentState.action = data.focus.action;
       currentState.conditions = new Set(data.focus.conditions || []);
       await evaluateCurrentState();
+      if (!currentState.lastRes || !(currentState.lastRes.active_clauses || []).length) {
+        renderUploadedDocGraph(data);
+      }
     } else {
-      await runAnalyzeAll();
+      renderUploadedDocGraph(data);
     }
   } catch (err) {
     clearInterval(ticker);
@@ -2170,39 +2700,46 @@ async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") 
 
 async function handleModalSubmit() {
   if (modalTab === "file") {
-    if (!pendingFile) {
+    const readyItems = pendingFiles.filter((item) => item.status === "ready");
+    if (!readyItems.length) {
       const errEl = document.getElementById("modal-err");
-      errEl.textContent = "Please choose or drop a .pdf, .md, .txt, or .json file first.";
+      errEl.textContent = pendingFiles.some((i) => i.status === "scanning")
+        ? "Offline pre-scan is still finishing—just a second."
+        : "Please choose or drop one or more valid policy files first.";
       errEl.classList.remove("hidden");
       return;
     }
-    const file = pendingFile;
-    const isImage = /\.(png|jpe?g|webp)$/i.test(file.name);
-    const isPdf = /\.pdf$/i.test(file.name);
-    const localUrl = URL.createObjectURL(file);
-    const localText = !isImage && !isPdf ? await file.text() : "";
+    const files = readyItems.map((i) => i.file);
+    const primary = files[0];
+    const isImage = /\.(png|jpe?g|webp)$/i.test(primary.name);
+    const isPdf = /\.pdf$/i.test(primary.name);
+    const localUrl = URL.createObjectURL(primary);
+    const localText = !isImage && !isPdf ? await primary.text() : "";
+    const batchLabel = files.length > 1 ? `${files.length} files (${primary.name} +${files.length - 1})` : primary.name;
+
     await runUploadWithProgress(async () => {
       const form = new FormData();
-      form.append("file", file);
+      files.forEach((f) => form.append("files", f));
       form.append("include_samples", "true");
       const resp = await apiFetch("/api/upload-file", { method: "POST", body: form });
       const data = await readJsonSafe(resp);
-      if (!resp.ok) throw new Error(data.detail || "Upload failed");
+      if (!resp.ok) throw new Error(data.detail || "Batch LLM compilation failed");
       if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
-      const savedName = data.file || file.name;
+      const savedName = data.file || primary.name;
+      const countLabel = `${data.clause_count || 1} rule${(data.clause_count || 1) === 1 ? "" : "s"} compiled`;
       uploadedAsset = {
-        name: file.name,
-        meta: `${data.clause_count || 1} rule${(data.clause_count || 1) === 1 ? "" : "s"} compiled`,
+        name: files.length > 1 ? `${primary.name} (+${files.length - 1})` : primary.name,
+        meta: files.length > 1 ? `${files.length} files · ${countLabel}` : countLabel,
         isImage,
         isPdf,
         objectUrl: localUrl,
         serverUrl: `/api/uploaded-file/${encodeURIComponent(savedName)}?sid=${encodeURIComponent(SESSION_ID)}`,
         previewText: localText || data.preview_text,
       };
+      pendingFiles = [];
+      renderUploadQueue();
       return data;
-    }, file.name);
-    pendingFile = null;
-    document.getElementById("chosen-file-name").textContent = "No file chosen";
+    }, batchLabel);
   } else {
     const filename = document.getElementById("paste-filename").value.trim() || "Emergency_Addendum.md";
     const content = document.getElementById("paste-text").value;
@@ -2612,21 +3149,21 @@ function setupPanZoom() {
   document.getElementById("btn-fit").addEventListener("click", () => fitGraph(true));
 }
 
-function setupHoldButton() {
-  const btn = document.getElementById("btn-github-hold");
+function attachHoldButton(btn, {
+  holdMs = 1400,
+  releaseMs = 200,
+  resetAfterMs = 1200,
+  waveAmp = 6,
+  defaultLabel = "Hold",
+  doneLabel = "Done",
+  glowRgba = "255, 255, 255",
+  onHold = () => {},
+} = {}) {
   if (!btn) return;
   const waveLayer = btn.querySelector(".hold-wave-layer");
   const wavePath = btn.querySelector(".hold-wave-path");
   const fillTxt = btn.querySelector(".hold-fill-txt");
   const labels = btn.querySelectorAll(".hold-label");
-  const url = btn.dataset.url || "https://github.com/Aditya-kumar-yadav/ClauseGraph";
-
-  const HOLD_MS = 1400;
-  const RELEASE_MS = 200;
-  const RESET_AFTER_MS = 1200;
-  const WAVE_AMP = 6;
-  const DEFAULT_LABEL = "Hold for GitHub";
-  const DONE_LABEL = "Opened ↗";
 
   let progress = 0;
   let holding = false;
@@ -2648,8 +3185,8 @@ function setupHoldButton() {
     if (wavePath) {
       if (pct > 0.01 && pct < 0.995) {
         phase = tMs * 0.011;
-        const a1 = Math.sin(phase) * WAVE_AMP;
-        const a2 = Math.cos(phase * 1.15) * WAVE_AMP;
+        const a1 = Math.sin(phase) * waveAmp;
+        const a2 = Math.cos(phase * 1.15) * waveAmp;
         wavePath.setAttribute(
           "d",
           `M0,0 L12,0 Q${(12 + a1).toFixed(1)},10 12,20 Q${(12 - a2).toFixed(1)},30 12,40 L0,40 Z`
@@ -2660,7 +3197,7 @@ function setupHoldButton() {
     }
     btn.style.boxShadow =
       pct > 0.01
-        ? `0 0 ${(pct * 20).toFixed(1)}px rgba(255, 255, 255, ${(0.1 + pct * 0.32).toFixed(2)})`
+        ? `0 0 ${(pct * 20).toFixed(1)}px rgba(${glowRgba}, ${(0.12 + pct * 0.34).toFixed(2)})`
         : "none";
   };
 
@@ -2670,29 +3207,31 @@ function setupHoldButton() {
     lastTs = ts;
 
     if (holding && !done) {
-      progress = Math.min(1, progress + dt / HOLD_MS);
+      progress = Math.min(1, progress + dt / holdMs);
       renderProgress(progress, ts);
       if (progress >= 1) {
         done = true;
         holding = false;
         btn.classList.remove("is-holding");
         btn.classList.add("is-done");
-        setLabel(DONE_LABEL);
-        window.open(url, "_blank", "noopener,noreferrer");
-        clearTimeout(resetTimer);
-        resetTimer = setTimeout(() => {
-          done = false;
-          setLabel(DEFAULT_LABEL);
-          btn.classList.remove("is-done");
-          lastTs = 0;
-          if (!rafId) rafId = requestAnimationFrame(tick);
-        }, RESET_AFTER_MS);
+        setLabel(doneLabel);
+        onHold();
+        if (resetAfterMs > 0) {
+          clearTimeout(resetTimer);
+          resetTimer = setTimeout(() => {
+            done = false;
+            setLabel(defaultLabel);
+            btn.classList.remove("is-done");
+            lastTs = 0;
+            if (!rafId) rafId = requestAnimationFrame(tick);
+          }, resetAfterMs);
+        }
         rafId = null;
         return;
       }
       rafId = requestAnimationFrame(tick);
     } else if (!holding && !done && progress > 0) {
-      progress = Math.max(0, progress - dt / RELEASE_MS);
+      progress = Math.max(0, progress - dt / releaseMs);
       renderProgress(progress, ts);
       if (progress > 0) {
         rafId = requestAnimationFrame(tick);
@@ -2707,17 +3246,24 @@ function setupHoldButton() {
   const startHold = (e) => {
     if (e.button !== undefined && e.button !== 0) return;
     if (done) return;
+    e.stopPropagation();
     clearTimeout(resetTimer);
     holding = true;
     lastTs = 0;
     btn.classList.add("is-holding");
+    try {
+      if (e.pointerId !== undefined) btn.setPointerCapture(e.pointerId);
+    } catch {}
     if (!rafId) rafId = requestAnimationFrame(tick);
   };
 
-  const endHold = () => {
+  const endHold = (e) => {
     if (!holding) return;
     holding = false;
     btn.classList.remove("is-holding");
+    try {
+      if (e && e.pointerId !== undefined) btn.releasePointerCapture(e.pointerId);
+    } catch {}
     lastTs = 0;
     if (!done && progress > 0 && !rafId) {
       rafId = requestAnimationFrame(tick);
@@ -2725,8 +3271,8 @@ function setupHoldButton() {
   };
 
   btn.addEventListener("pointerdown", startHold);
-  window.addEventListener("pointerup", endHold);
-  window.addEventListener("pointercancel", endHold);
+  btn.addEventListener("pointerup", endHold);
+  btn.addEventListener("pointercancel", endHold);
   btn.addEventListener("pointerleave", () => {
     if (holding) endHold();
   });
@@ -2741,6 +3287,22 @@ function setupHoldButton() {
       e.preventDefault();
       endHold();
     }
+  });
+}
+
+function setupHoldButton() {
+  const btn = document.getElementById("btn-github-hold");
+  if (!btn) return;
+  const url = btn.dataset.url || "https://github.com/Aditya-kumar-yadav/ClauseGraph";
+  attachHoldButton(btn, {
+    holdMs: 1400,
+    releaseMs: 200,
+    resetAfterMs: 1200,
+    waveAmp: 6,
+    defaultLabel: "GitHub",
+    doneLabel: "Opened ↗",
+    glowRgba: "255, 255, 255",
+    onHold: () => window.open(url, "_blank", "noopener,noreferrer"),
   });
 }
 
@@ -2806,23 +3368,51 @@ async function bootstrap() {
 
   const dz = document.getElementById("drop-zone");
   const fi = document.getElementById("file-input");
-  const setPickedFile = (file) => {
-    if (!file) return;
+  const setPickedFiles = (fileList) => {
+    const incoming = Array.from(fileList || []).filter(Boolean);
+    if (!incoming.length) return;
     modalTab = "file";
-    pendingFile = file;
-    document.getElementById("chosen-file-name").textContent = file.name;
+    const existingKeys = new Set(pendingFiles.map((item) => `${item.file.name}:${item.file.size}:${item.file.lastModified}`));
+    const newlyAdded = [];
+    incoming.forEach((f) => {
+      const key = `${f.name}:${f.size}:${f.lastModified}`;
+      if (!existingKeys.has(key) && pendingFiles.length < 10) {
+        const entry = {
+          id: key,
+          file: f,
+          status: "scanning",
+          pct: 12,
+          sub: `${formatFileBytes(f.size)} · Offline pre-scan…`,
+          clauseCount: 0,
+          cacheHit: false,
+        };
+        pendingFiles.push(entry);
+        newlyAdded.push(entry);
+        existingKeys.add(key);
+      }
+    });
     document.getElementById("modal-err").classList.add("hidden");
     fi.value = "";
-    handleModalSubmit();
+    renderUploadQueue();
+    newlyAdded.forEach((entry, idx) => prescanQueuedItem(entry, pendingFiles.indexOf(entry) >= 0 ? pendingFiles.indexOf(entry) : idx));
   };
-  fi.addEventListener("change", (e) => setPickedFile(e.target.files[0]));
+  fi.addEventListener("change", (e) => setPickedFiles(e.target.files));
   dz.addEventListener("dragover", (e) => { e.preventDefault(); dz.classList.add("drag"); });
   dz.addEventListener("dragleave", () => dz.classList.remove("drag"));
   dz.addEventListener("drop", (e) => {
     e.preventDefault();
     dz.classList.remove("drag");
-    if (e.dataTransfer.files[0]) setPickedFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files && e.dataTransfer.files.length) setPickedFiles(e.dataTransfer.files);
   });
+  const clearQueueBtn = document.getElementById("btn-clear-queue");
+  if (clearQueueBtn) {
+    clearQueueBtn.addEventListener("click", () => {
+      pendingFiles = [];
+      renderUploadQueue();
+    });
+  }
+  const backBtn = document.getElementById("btn-modal-back");
+  if (backBtn) backBtn.addEventListener("click", () => setModalOpen(false));
 
   document.getElementById("btn-empty-upload").addEventListener("click", () => setModalOpen(true, "file"));
   document.getElementById("btn-hero-plus").addEventListener("click", launchPlusToUploadModal);
