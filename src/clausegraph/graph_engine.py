@@ -520,7 +520,7 @@ def export_viz_html(
     actor: str | None = None,
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> str:
-    """Render a dark #0A0A0A interactive multi-column Relate lineage explorer HTML."""
+    """Render a dark #0A0A0A 60fps force-directed Relate lineage explorer with animated particles."""
     import json
 
     overview = get_graph_overview(db_path)
@@ -549,20 +549,16 @@ def export_viz_html(
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <script src="https://unpkg.com/cytoscape@3.30.2/dist/cytoscape.min.js"></script>
-  <script src="https://unpkg.com/dagre@0.8.5/dist/dagre.min.js"></script>
-  <script src="https://unpkg.com/cytoscape-dagre@2.5.0/cytoscape-dagre.js"></script>
+  <script src="https://unpkg.com/force-graph"></script>
   <style>
     * {{ box-sizing: border-box; }}
     body {{
       margin: 0;
-      background: #0a0a0a;
+      background: #08090c;
       color: #ffffff;
-      font-family: "Geist", sans-serif;
+      font-family: "Geist", system-ui, sans-serif;
       overflow: hidden;
       height: 100vh;
-      background-image: radial-gradient(#1b1b20 1px, transparent 1px);
-      background-size: 22px 22px;
     }}
     .bar {{
       position: fixed;
@@ -582,31 +578,33 @@ def export_viz_html(
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(14, 14, 17, 0.94);
-      backdrop-filter: blur(10px);
-      border: 1px solid #26262e;
+      background: rgba(14, 15, 19, 0.9);
+      backdrop-filter: blur(12px);
+      border: 1px solid #262833;
       border-radius: 10px;
       padding: 6px 10px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
     }}
     .title {{ font-family: "Syne", "Geist", sans-serif; font-weight: 800; font-size: 13.5px; letter-spacing: -0.02em; }}
     .meta {{ font-family: "Geist Mono", monospace; font-size: 11px; color: #a1a1aa; }}
     .search-in {{
-      background: #090a0d;
-      border: 1px solid #282a34;
+      background: #090a0e;
+      border: 1px solid #2a2d3a;
       color: #ffffff;
-      border-radius: 6px;
+      border-radius: 7px;
       padding: 4px 9px;
       font-family: "Geist Mono", monospace;
       font-size: 11px;
-      width: 165px;
+      width: 170px;
       outline: none;
+      transition: border-color 0.15s ease;
     }}
     .search-in:focus {{ border-color: #71717a; }}
     .btn {{
-      background: #141418;
-      border: 1px solid #2a2a32;
+      background: #14161c;
+      border: 1px solid #2a2d3a;
       color: #a1a1aa;
-      border-radius: 6px;
+      border-radius: 7px;
       padding: 4px 10px;
       font-size: 11.5px;
       font-weight: 500;
@@ -614,9 +612,10 @@ def export_viz_html(
       text-decoration: none;
       transition: color 0.14s, border-color 0.14s, background 0.14s;
     }}
-    .btn:hover {{ color: #ffffff; border-color: #52525b; background: #1a1a20; }}
+    .btn:hover {{ color: #ffffff; border-color: #52525b; background: #1c1f27; }}
     .btn.active {{ background: #ffffff; color: #09090a; border-color: #ffffff; font-weight: 600; }}
-    #cy {{ width: 100vw; height: 100vh; }}
+    #graph-wrap {{ width: 100vw; height: 100vh; cursor: grab; }}
+    #graph-wrap:active {{ cursor: grabbing; }}
     .legend {{
       position: fixed;
       right: 14px;
@@ -624,11 +623,11 @@ def export_viz_html(
       z-index: 20;
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
-      background: rgba(14, 14, 17, 0.92);
-      backdrop-filter: blur(8px);
-      border: 1px solid #26262e;
-      border-radius: 9px;
+      gap: 11px;
+      background: rgba(14, 15, 19, 0.9);
+      backdrop-filter: blur(10px);
+      border: 1px solid #262833;
+      border-radius: 10px;
       padding: 7px 12px;
       font-family: "Geist Mono", monospace;
       font-size: 10px;
@@ -640,16 +639,17 @@ def export_viz_html(
       position: fixed;
       left: 14px;
       bottom: 14px;
-      max-width: 470px;
+      max-width: 480px;
       z-index: 20;
-      background: rgba(14, 14, 17, 0.95);
-      backdrop-filter: blur(10px);
-      border: 1px solid #2e2e38;
+      background: rgba(14, 15, 19, 0.94);
+      backdrop-filter: blur(12px);
+      border: 1px solid #2c2f3b;
       border-radius: 10px;
       padding: 10px 14px;
       font-size: 12px;
       line-height: 1.48;
       color: #d4d4d8;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
     }}
     .inspector code {{ font-family: "Geist Mono", monospace; color: #ffffff; font-size: 11px; }}
   </style>
@@ -662,7 +662,7 @@ def export_viz_html(
       <span class="meta" id="stats"></span>
     </div>
     <div class="pill-group">
-      <input id="viz-search" class="search-in" type="text" placeholder="Filter node / ID…" />
+      <input id="viz-search" class="search-in" type="text" placeholder="Search node / ID…" />
       <button class="btn active" data-filter="all">All Nodes</button>
       <button class="btn" data-filter="clauses">Docs &amp; Clauses</button>
       <button class="btn" data-filter="overrides">Overrides Only</button>
@@ -671,227 +671,255 @@ def export_viz_html(
       <button class="btn" id="btn-fit">Fit</button>
     </div>
   </div>
-  <div id="cy"></div>
+  <div id="graph-wrap"></div>
   <div id="inspector" class="inspector">
-    Hover or click any node card to isolate its connected lineage and reveal edge labels.
+    Hover any node to spotlight its connected lineage; click to glide smoothly and inspect provenance.
   </div>
   <div class="legend">
-    <span class="lg-item"><i class="lg-dot" style="background:#71717a"></i>Doc</span>
-    <span class="lg-item"><i class="lg-dot" style="background:#60a5fa"></i>Actor</span>
-    <span class="lg-item"><i class="lg-dot" style="background:#3d9e6f"></i>ALLOW</span>
-    <span class="lg-item"><i class="lg-dot" style="background:#c94a4a"></i>DENY</span>
-    <span class="lg-item"><i class="lg-dot" style="background:#b8933e"></i>REQUIRE</span>
-    <span class="lg-item"><i class="lg-dot" style="background:#c084fc"></i>Action</span>
-    <span class="lg-item"><i class="lg-dot" style="background:#34d399"></i>Control</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#94a3b8;box-shadow:0 0 6px #94a3b8"></i>Doc</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#3b82f6;box-shadow:0 0 6px #3b82f6"></i>Actor</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#10b981;box-shadow:0 0 6px #10b981"></i>ALLOW</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#ef4444;box-shadow:0 0 6px #ef4444"></i>DENY</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#f59e0b;box-shadow:0 0 6px #f59e0b"></i>REQUIRE / OVERRIDES</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#a855f7;box-shadow:0 0 6px #a855f7"></i>Action</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#06b6d4;box-shadow:0 0 6px #06b6d4"></i>Control</span>
   </div>
   <script>
     const RAW = {payload};
-    if (typeof cytoscapeDagre !== "undefined") cytoscape.use(cytoscapeDagre);
     document.getElementById("stats").textContent = RAW.nodes.length + " nodes · " + RAW.edges.length + " edges";
 
-    const TYPE_COLOR = {{
-      Document: "#71717a",
-      Actor: "#60a5fa",
-      Action: "#c084fc",
+    const TYPE_COLORS = {{
+      ALLOW: "#10b981",
+      DENY: "#ef4444",
+      REQUIRE: "#f59e0b",
+      Actor: "#3b82f6",
+      Action: "#a855f7",
+      Control: "#06b6d4",
       Condition: "#eab308",
-      Control: "#34d399",
+      Document: "#94a3b8",
     }};
 
-    function computeStructuredPositions(nodes) {{
-      const groups = {{
-        Document: [],
-        Actor: [],
-        Clause: [],
-        Action: [],
-        Condition: [],
-        Control: [],
-      }};
-      nodes.forEach((n) => {{
-        (groups[n.type] || groups.Condition).push(n);
-      }});
-      groups.Clause.sort((a, b) => String(a.id).localeCompare(String(b.id)));
-
-      const clauseCols = Math.max(1, Math.min(3, Math.ceil(groups.Clause.length / 13)));
-      const colSpecs = [];
-      if (groups.Document.length) colSpecs.push({{ items: groups.Document, x: 0 }});
-      if (groups.Actor.length) colSpecs.push({{ items: groups.Actor, x: 250 }});
-      const perClauseCol = Math.ceil(groups.Clause.length / clauseCols) || 1;
-      for (let c = 0; c < clauseCols; c++) {{
-        const slice = groups.Clause.slice(c * perClauseCol, (c + 1) * perClauseCol);
-        if (slice.length) colSpecs.push({{ items: slice, x: 520 + c * 220 }});
+    function getNodeColor(n) {{
+      if (n.type === "Clause") {{
+        return TYPE_COLORS[String(n.effect || "REQUIRE").toUpperCase()] || "#f59e0b";
       }}
-      const afterClauseX = 520 + clauseCols * 220 + 60;
-      if (groups.Action.length) colSpecs.push({{ items: groups.Action, x: afterClauseX }});
-      if (groups.Condition.length) colSpecs.push({{ items: groups.Condition, x: afterClauseX + 240 }});
-      if (groups.Control.length) colSpecs.push({{ items: groups.Control, x: afterClauseX + 480 }});
-
-      const pos = {{}};
-      const rowGap = 62;
-      colSpecs.forEach((col) => {{
-        const totalH = (col.items.length - 1) * rowGap;
-        col.items.forEach((n, idx) => {{
-          pos[n.id] = {{ x: col.x, y: idx * rowGap - totalH / 2 }};
-        }});
-      }});
-      return pos;
+      return TYPE_COLORS[n.type] || "#64748b";
     }}
 
-    let cy = null;
-    function render(filterMode) {{
+    function drawRoundRect(ctx, x, y, w, h, r) {{
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {{
+        ctx.roundRect(x, y, w, h, r);
+      }} else {{
+        ctx.moveTo(x + r, y);
+        ctx.lineTo(x + w - r, y);
+        ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+        ctx.lineTo(x + w, y + h - r);
+        ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+        ctx.lineTo(x + r, y + h);
+        ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+        ctx.lineTo(x, y + r);
+        ctx.quadraticCurveTo(x, y, x + r, y);
+      }}
+    }}
+
+    function filterGraph(mode) {{
       let nodes = RAW.nodes;
       let edges = RAW.edges;
-      if (filterMode === "clauses") {{
+      if (mode === "clauses") {{
         nodes = RAW.nodes.filter((n) => n.type === "Document" || n.type === "Clause");
         const ids = new Set(nodes.map((n) => n.id));
         edges = RAW.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
-      }} else if (filterMode === "overrides") {{
+      }} else if (mode === "overrides") {{
         edges = RAW.edges.filter((e) => e.type === "OVERRIDES" || e.type === "CONFLICTS_WITH");
         const ids = new Set();
         edges.forEach((e) => {{ ids.add(e.source); ids.add(e.target); }});
         nodes = RAW.nodes.filter((n) => ids.has(n.id));
       }}
-
-      const positions = computeStructuredPositions(nodes);
-      const useDagre = filterMode === "overrides" && typeof cytoscapeDagre !== "undefined";
-
-      const elements = [
-        ...nodes.map((n) => {{
-          let borderCol = TYPE_COLOR[n.type] || "#52525b";
-          if (n.type === "Clause") {{
-            const eff = String(n.effect || "REQUIRE").toUpperCase();
-            borderCol = eff === "ALLOW" ? "#3d9e6f" : eff === "DENY" ? "#c94a4a" : "#b8933e";
-          }}
-          const shortLabel = n.type === "Document" ? (n.file_name || n.id) : n.id;
-          const disp = n.type === "Clause" ? shortLabel + "\\n" + (n.effect || "") : n.type.toUpperCase() + "\\n" + shortLabel;
-          return {{
-            data: {{ ...n, disp, borderCol }},
-            position: positions[n.id] || {{ x: 0, y: 0 }},
-          }};
-        }}),
-        ...edges.map((e) => ({{ data: e }})),
-      ];
-
-      if (cy) cy.destroy();
-      cy = cytoscape({{
-        container: document.getElementById("cy"),
-        elements,
-        minZoom: 0.25,
-        maxZoom: 2.5,
-        wheelSensitivity: 0.22,
-        style: [
-          {{
-            selector: "node",
-            style: {{
-              shape: "round-rectangle",
-              width: 152,
-              height: 44,
-              "background-color": "#131419",
-              "border-width": 1.6,
-              "border-color": "data(borderCol)",
-              color: "#f4f4f5",
-              label: "data(disp)",
-              "font-family": "Geist Mono, monospace",
-              "font-size": 10,
-              "text-wrap": "wrap",
-              "text-max-width": "138px",
-              "text-valign": "center",
-              "text-halign": "center",
-              padding: "6px",
-            }},
-          }},
-          {{
-            selector: 'node[type = "Document"]',
-            style: {{ "background-color": "#181a22", width: 176 }},
-          }},
-          {{
-            selector: "edge",
-            style: {{
-              width: 1.15,
-              "line-color": "#272a34",
-              "target-arrow-color": "#272a34",
-              "target-arrow-shape": "triangle",
-              "arrow-scale": 0.75,
-              "curve-style": "bezier",
-              opacity: 0.55,
-              label: "",
-              "font-family": "Geist Mono, monospace",
-              "font-size": 8.5,
-              color: "#ffffff",
-              "text-background-color": "#0a0a0a",
-              "text-background-opacity": 0.92,
-              "text-background-padding": "2px",
-            }},
-          }},
-          {{
-            selector: 'edge[type = "OVERRIDES"]',
-            style: {{ "line-style": "dashed", "line-color": "#f59e0b", "target-arrow-color": "#f59e0b", width: 1.8, opacity: 0.85 }},
-          }},
-          {{
-            selector: 'edge[type = "CONFLICTS_WITH"]',
-            style: {{ "line-style": "dotted", "line-color": "#ef4444", "target-arrow-color": "#ef4444", width: 2.0, opacity: 0.9 }},
-          }},
-          {{
-            selector: 'edge[type = "SATISFIES"]',
-            style: {{ "line-color": "#34d399", "target-arrow-color": "#34d399", opacity: 0.6 }},
-          }},
-          {{ selector: ".dim", style: {{ opacity: 0.1 }} }},
-          {{
-            selector: "node.hi",
-            style: {{ "border-color": "#ffffff", "border-width": 2.2, "background-color": "#1c1e26", opacity: 1 }},
-          }},
-          {{
-            selector: "edge.hi",
-            style: {{ label: "data(type)", "line-color": "#ffffff", "target-arrow-color": "#ffffff", width: 2.1, opacity: 1 }},
-          }},
-        ],
-        layout: useDagre
-          ? {{ name: "dagre", rankDir: "LR", acyclicer: "greedy", nodeSep: 28, rankSep: 96, padding: 54, animate: false }}
-          : {{ name: "preset", fit: true, padding: 54 }},
-      }});
-
-      const focusNeighborhood = (node) => {{
-        const hood = node.closedNeighborhood();
-        cy.elements().addClass("dim").removeClass("hi");
-        hood.removeClass("dim").addClass("hi");
-        const d = node.data();
-        const box = document.getElementById("inspector");
-        if (d.type === "Clause") {{
-          box.innerHTML = "<code>" + d.id + " · " + (d.file_name || "") + ":" + (d.line_ref || "") + "</code><br>" + (d.text || "");
-        }} else {{
-          box.innerHTML = "<code>" + d.type + ": " + d.id + "</code>" + (d.label && d.label !== d.id ? " (" + d.label + ")" : "");
-        }}
+      return {{
+        nodes: nodes.map((n) => ({{ ...n }})),
+        links: edges.map((e) => ({{ source: e.source, target: e.target, type: e.type || "FLOW" }})),
       }};
+    }}
 
-      cy.on("mouseover", "node", (e) => focusNeighborhood(e.target));
-      cy.on("tap", "node", (e) => focusNeighborhood(e.target));
-      cy.on("tap", (e) => {{
-        if (e.target === cy) cy.elements().removeClass("dim hi");
-      }});
-      cy.on("mouseover", "edge", (e) => {{
-        cy.elements().addClass("dim").removeClass("hi");
-        e.target.removeClass("dim").addClass("hi");
-        e.target.connectedNodes().removeClass("dim").addClass("hi");
-      }});
+    const wrap = document.getElementById("graph-wrap");
+    let hoverNode = null;
+    let selectedNode = null;
+    const neighbors = new Set();
+    const highlightLinks = new Set();
+    let Graph = null;
+
+    function updateProvenance(node) {{
+      const box = document.getElementById("inspector");
+      if (!node) {{
+        box.textContent = "Hover any node to spotlight its connected lineage; click to glide smoothly and inspect provenance.";
+        return;
+      }}
+      if (node.type === "Clause") {{
+        box.innerHTML =
+          "<code>" + node.id + " · " + (node.effect || "") + " · " + (node.file_name || "") + ":" + (node.line_ref || "") + "</code><br>" +
+          (node.text || "");
+      }} else {{
+        const extra = node.file_name ? " (" + node.file_name + ")" : (node.label && node.label !== node.id ? " (" + node.label + ")" : "");
+        box.innerHTML = "<code>" + node.type + ": " + node.id + "</code>" + extra;
+      }}
+    }}
+
+    function refreshHighlights(focusNode) {{
+      hoverNode = focusNode || null;
+      neighbors.clear();
+      highlightLinks.clear();
+      if (hoverNode && Graph) {{
+        Graph.graphData().links.forEach((link) => {{
+          const s = typeof link.source === "object" ? link.source.id : link.source;
+          const t = typeof link.target === "object" ? link.target.id : link.target;
+          if (s === hoverNode.id || t === hoverNode.id) {{
+            highlightLinks.add(link);
+            neighbors.add(s);
+            neighbors.add(t);
+          }}
+        }});
+      }}
+    }}
+
+    if (typeof ForceGraph !== "undefined") {{
+      Graph = ForceGraph()(wrap)
+        .backgroundColor("#08090c")
+        .graphData(filterGraph("all"))
+        .nodeRelSize(7)
+        .d3AlphaDecay(0.028)
+        .d3VelocityDecay(0.32)
+        .cooldownTicks(140)
+        .nodeCanvasObject((node, ctx, globalScale) => {{
+          const label = node.type === "Document" ? (node.file_name || node.id) : node.id;
+          const fontSize = Math.max(4.5, Math.min(12, 11.5 / Math.sqrt(globalScale)));
+          const color = getNodeColor(node);
+          const active = hoverNode || selectedNode;
+          const isFocused = active && active.id === node.id;
+          const isNeighbor = active && neighbors.has(node.id);
+          const isDimmed = active && !isFocused && !isNeighbor;
+
+          const r = node.type === "Document" ? 8.5 : node.type === "Clause" ? 6.5 : 5.5;
+          ctx.save();
+          ctx.globalAlpha = isDimmed ? 0.14 : 1;
+
+          // Subtle glowing node core
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, r, 0, 2 * Math.PI);
+          ctx.fillStyle = color;
+          ctx.shadowColor = color;
+          ctx.shadowBlur = isFocused ? 22 : 10;
+          ctx.fill();
+
+          // Dark pill badge with colored outline
+          ctx.shadowBlur = 0;
+          ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
+          const textWidth = ctx.measureText(label).width;
+          const padX = 5 / Math.max(0.65, Math.sqrt(globalScale));
+          const padY = 2.5 / Math.max(0.65, Math.sqrt(globalScale));
+          const boxW = textWidth + padX * 2;
+          const boxH = fontSize + padY * 2;
+          const boxY = node.y + r + 3.5;
+
+          ctx.fillStyle = isFocused ? "rgba(24, 26, 34, 0.96)" : "rgba(13, 14, 18, 0.88)";
+          ctx.strokeStyle = isFocused ? "#ffffff" : color;
+          ctx.lineWidth = (isFocused ? 1.5 : 0.9) / Math.max(0.65, globalScale);
+          drawRoundRect(ctx, node.x - boxW / 2, boxY, boxW, boxH, 4 / Math.max(0.65, globalScale));
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = "#f8fafc";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, node.x, boxY + boxH / 2);
+          ctx.restore();
+        }})
+        .nodePointerAreaPaint((node, color, ctx) => {{
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, 16, 0, 2 * Math.PI);
+          ctx.fill();
+        }})
+        .linkCurvature(0.18)
+        .linkColor((link) => {{
+          const active = hoverNode || selectedNode;
+          if (active && !highlightLinks.has(link)) return "rgba(148, 163, 184, 0.06)";
+          if (link.type === "OVERRIDES") return "#f59e0b";
+          if (link.type === "CONFLICTS_WITH") return "#ef4444";
+          if (link.type === "SATISFIES") return "#06b6d4";
+          return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.28)";
+        }})
+        .linkWidth((link) => (highlightLinks.has(link) ? 2.2 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.6 : 0.9))
+        .linkDirectionalParticles((link) => (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" || highlightLinks.has(link) ? 3 : 0))
+        .linkDirectionalParticleSpeed(0.0055)
+        .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 3 : 2.3))
+        .linkCanvasObjectMode((link) => (highlightLinks.has(link) ? "after" : undefined))
+        .linkCanvasObject((link, ctx, globalScale) => {{
+          if (!highlightLinks.has(link)) return;
+          const s = link.source;
+          const t = link.target;
+          if (!s || !t || s.x == null || t.x == null) return;
+          const mx = (s.x + t.x) / 2;
+          const my = (s.y + t.y) / 2;
+          const fontSize = Math.max(4, Math.min(9.5, 9 / Math.sqrt(globalScale)));
+          ctx.save();
+          ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
+          const tw = ctx.measureText(link.type).width;
+          ctx.fillStyle = "rgba(8, 9, 12, 0.88)";
+          ctx.fillRect(mx - tw / 2 - 3, my - fontSize / 2 - 1.5, tw + 6, fontSize + 3);
+          ctx.fillStyle = link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#e4e4e7";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(link.type, mx, my);
+          ctx.restore();
+        }})
+        .onNodeHover((node) => {{
+          if (!selectedNode) refreshHighlights(node);
+          wrap.style.cursor = node ? "pointer" : "grab";
+          if (node) updateProvenance(node);
+        }})
+        .onNodeClick((node) => {{
+          selectedNode = node;
+          refreshHighlights(node);
+          updateProvenance(node);
+          Graph.centerAt(node.x, node.y, 600);
+          Graph.zoom(2.15, 600);
+        }})
+        .onBackgroundClick(() => {{
+          selectedNode = null;
+          refreshHighlights(null);
+          updateProvenance(null);
+        }});
+
+      Graph.d3Force("charge").strength(-220);
+      Graph.d3Force("link").distance(82);
+      setTimeout(() => Graph.zoomToFit(550, 48), 550);
+    }} else {{
+      document.getElementById("inspector").textContent = "ForceGraph CDN unavailable offline — open main ClauseGraph Workspace to inspect rules.";
     }}
 
     document.getElementById("viz-search").addEventListener("input", (e) => {{
-      if (!cy) return;
+      if (!Graph) return;
       const q = e.target.value.trim().toLowerCase();
       if (!q) {{
-        cy.elements().removeClass("dim hi");
+        selectedNode = null;
+        refreshHighlights(null);
+        updateProvenance(null);
+        Graph.zoomToFit(450, 48);
         return;
       }}
-      const matches = cy.nodes().filter((n) => {{
-        const d = n.data();
-        return String(d.id || "").toLowerCase().includes(q)
-          || String(d.file_name || "").toLowerCase().includes(q)
-          || String(d.label || "").toLowerCase().includes(q);
-      }});
-      if (matches.length) {{
-        const hood = matches.closedNeighborhood();
-        cy.elements().addClass("dim").removeClass("hi");
-        hood.removeClass("dim").addClass("hi");
-        cy.animate({{ fit: {{ eles: matches, padding: 140 }} }}, {{ duration: 240 }});
+      const nodes = Graph.graphData().nodes || [];
+      const match = nodes.find((n) =>
+        String(n.id || "").toLowerCase().includes(q)
+        || String(n.file_name || "").toLowerCase().includes(q)
+        || String(n.label || "").toLowerCase().includes(q)
+      );
+      if (match) {{
+        selectedNode = match;
+        refreshHighlights(match);
+        updateProvenance(match);
+        Graph.centerAt(match.x, match.y, 550);
+        Graph.zoom(2.1, 550);
       }}
     }});
 
@@ -899,13 +927,18 @@ def export_viz_html(
       btn.addEventListener("click", () => {{
         document.querySelectorAll("[data-filter]").forEach((b) => b.classList.remove("active"));
         btn.classList.add("active");
-        render(btn.dataset.filter);
+        if (!Graph) return;
+        selectedNode = null;
+        refreshHighlights(null);
+        updateProvenance(null);
+        Graph.graphData(filterGraph(btn.dataset.filter));
+        setTimeout(() => Graph.zoomToFit(500, 48), 420);
       }});
     }});
-    document.getElementById("btn-zin").addEventListener("click", () => cy && cy.zoom({{ level: cy.zoom() * 1.25, renderedPosition: {{ x: window.innerWidth / 2, y: window.innerHeight / 2 }} }}));
-    document.getElementById("btn-zout").addEventListener("click", () => cy && cy.zoom({{ level: cy.zoom() * 0.8, renderedPosition: {{ x: window.innerWidth / 2, y: window.innerHeight / 2 }} }}));
-    document.getElementById("btn-fit").addEventListener("click", () => cy && cy.fit(undefined, 54));
-    render("all");
+
+    document.getElementById("btn-zin").addEventListener("click", () => Graph && Graph.zoom(Graph.zoom() * 1.32, 240));
+    document.getElementById("btn-zout").addEventListener("click", () => Graph && Graph.zoom(Graph.zoom() * 0.75, 240));
+    document.getElementById("btn-fit").addEventListener("click", () => Graph && Graph.zoomToFit(420, 48));
   </script>
 </body>
 </html>"""
