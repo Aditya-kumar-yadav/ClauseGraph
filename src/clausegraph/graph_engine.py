@@ -549,7 +549,6 @@ def export_viz_html(
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600;700&family=Geist:wght@400;500;600;700&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
-  <script src="https://unpkg.com/d3-force@3/dist/d3-force.min.js"></script>
   <script src="https://unpkg.com/force-graph"></script>
   <style>
     * {{ box-sizing: border-box; }}
@@ -750,7 +749,15 @@ def export_viz_html(
         }}
       }});
 
-      const clonedNodes = nodes.map((n) => ({{ ...n, isHighSignal: highSignalIds.has(n.id) }}));
+      const clonedNodes = nodes.map((n, idx) => {{
+        const angle = (2 * Math.PI * idx) / Math.max(1, nodes.length);
+        return {{
+          ...n,
+          isHighSignal: highSignalIds.has(n.id),
+          x: Math.cos(angle) * 140,
+          y: Math.sin(angle) * 140,
+        }};
+      }});
       const docNodes = clonedNodes.filter((n) => n.type === "Document");
       if (docNodes.length >= 2) {{
         const ringR = 270;
@@ -758,6 +765,8 @@ def export_viz_html(
           const angle = (2 * Math.PI * i) / docNodes.length - Math.PI / 2;
           doc.fx = Math.cos(angle) * ringR;
           doc.fy = Math.sin(angle) * ringR;
+          doc.x = doc.fx;
+          doc.y = doc.fy;
         }});
       }}
 
@@ -807,6 +816,35 @@ def export_viz_html(
       }}
     }}
 
+    function createCollisionForce(radius) {{
+      let forceNodes = [];
+      function force(alpha) {{
+        const strength = 0.7 * alpha;
+        const minDist = radius * 2;
+        for (let i = 0; i < forceNodes.length; i++) {{
+          const a = forceNodes[i];
+          for (let j = i + 1; j < forceNodes.length; j++) {{
+            const b = forceNodes[j];
+            let dx = (b.x || 0) - (a.x || 0);
+            let dy = (b.y || 0) - (a.y || 0);
+            const dist = Math.hypot(dx, dy) || 0.01;
+            if (dist < minDist) {{
+              const push = ((minDist - dist) / dist) * strength * 0.5;
+              dx *= push;
+              dy *= push;
+              if (a.fx == null) a.vx = (a.vx || 0) - dx;
+              if (a.fy == null) a.vy = (a.vy || 0) - dy;
+              if (b.fx == null) b.vx = (b.vx || 0) + dx;
+              if (b.fy == null) b.vy = (b.vy || 0) + dy;
+            }}
+          }}
+        }}
+      }}
+      force.initialize = (n) => {{ forceNodes = n || []; }};
+      return force;
+    }}
+
+    let didInitialFit = false;
     if (typeof ForceGraph !== "undefined") {{
       Graph = ForceGraph()(wrap)
         .backgroundColor("#08090c")
@@ -816,6 +854,7 @@ def export_viz_html(
         .d3VelocityDecay(0.4)
         .cooldownTicks(150)
         .nodeCanvasObject((node, ctx, globalScale) => {{
+          if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) return;
           const isHub = node.type === "Document" || node.type === "Actor";
           const active = hoverNode || selectedNode;
           const isNeighbor = active ? (active.id === node.id || neighbors.has(node.id)) : false;
@@ -874,6 +913,7 @@ def export_viz_html(
           ctx.restore();
         }})
         .nodePointerAreaPaint((node, color, ctx) => {{
+          if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) return;
           ctx.fillStyle = color;
           ctx.beginPath();
           ctx.arc(node.x, node.y, 15, 0, 2 * Math.PI);
@@ -928,14 +968,23 @@ def export_viz_html(
           selectedNode = null;
           refreshHighlights(null);
           updateProvenance(null);
+        }})
+        .onEngineStop(() => {{
+          if (!didInitialFit) {{
+            didInitialFit = true;
+            Graph.zoomToFit(450, 64);
+          }}
         }});
 
       Graph.d3Force("charge").strength(-260);
       Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 115 : 68));
-      if (typeof d3 !== "undefined" && d3.forceCollide) {{
-        Graph.d3Force("collide", d3.forceCollide(26));
-      }}
-      setTimeout(() => Graph.zoomToFit(500, 64), 480);
+      Graph.d3Force("collide", createCollisionForce(24));
+      setTimeout(() => {{
+        if (!didInitialFit) {{
+          didInitialFit = true;
+          Graph.zoomToFit(450, 64);
+        }}
+      }}, 550);
     }} else {{
       document.getElementById("inspector").textContent = "ForceGraph CDN unavailable offline — open main ClauseGraph Workspace to inspect rules.";
     }}
