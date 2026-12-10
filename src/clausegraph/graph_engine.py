@@ -942,11 +942,10 @@ def export_viz_html(
           return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.16)";
         }})
         .linkWidth((link) => (highlightLinks.has(link) ? 2.3 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.8 : 0.8))
-        .linkDirectionalArrowLength((link) => (highlightLinks.has(link) || link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" ? 5.2 : 3.2))
-        .linkDirectionalArrowRelPos(0.86)
-        .linkDirectionalParticles((link) => (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" || highlightLinks.has(link) ? 3 : 0))
-        .linkDirectionalParticleSpeed(0.006)
-        .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 2.8 : 2.3))
+        .linkDirectionalParticles((link) => (highlightLinks.has(link) ? 4 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 3 : 0))
+        .linkDirectionalParticleSpeed((link) => (highlightLinks.has(link) ? 0.0085 : 0.006))
+        .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 3.2 : 2.3))
+        .linkDirectionalParticleColor((link) => (link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#f8fafc"))
         .linkCanvasObjectMode((link) => (highlightLinks.has(link) ? "after" : undefined))
         .linkCanvasObject((link, ctx, globalScale) => {{
           if (!highlightLinks.has(link)) return;
@@ -958,13 +957,14 @@ def export_viz_html(
           const fontSize = Math.max(4, Math.min(9.5, 9 / Math.sqrt(globalScale)));
           ctx.save();
           ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
-          const tw = ctx.measureText(link.type).width;
+          const edgeLbl = link.type + " ›";
+          const tw = ctx.measureText(edgeLbl).width;
           ctx.fillStyle = "rgba(8, 9, 12, 0.88)";
           ctx.fillRect(mx - tw / 2 - 3, my - fontSize / 2 - 1.5, tw + 6, fontSize + 3);
           ctx.fillStyle = link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#e4e4e7";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
-          ctx.fillText(link.type, mx, my);
+          ctx.fillText(edgeLbl, mx, my);
           ctx.restore();
         }})
         .onNodeHover((node) => {{
