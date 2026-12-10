@@ -85,6 +85,19 @@ if WEB_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
 
 
+@app.middleware("http")
+async def _byo_llm_key_middleware(request: Request, call_next):
+    from clausegraph.llm_client import reset_request_llm_override, set_request_llm_override
+
+    api_key = request.headers.get("X-LLM-Api-Key")
+    provider = request.headers.get("X-LLM-Provider")
+    tokens = set_request_llm_override(api_key, provider)
+    try:
+        return await call_next(request)
+    finally:
+        reset_request_llm_override(tokens)
+
+
 class ScenarioRequest(BaseModel):
     actor: str
     action: str

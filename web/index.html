@@ -178,12 +178,27 @@
               </div>
             </div>
             <div class="solver-head-actions">
+              <button id="btn-chat-key" class="cap-icon-btn" type="button" title="Set BYO API Key (Gemini / DeepSeek / OpenAI)">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+              </button>
               <button id="btn-chat-clear" class="cap-icon-btn" type="button" title="Reset conversation">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
               </button>
               <button id="btn-chat-close" class="cap-icon-btn" type="button" title="Minimize to edge">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
               </button>
+            </div>
+          </div>
+
+          <div id="chat-key-pop" class="chat-key-pop hidden">
+            <div class="chat-key-row">
+              <span class="chat-key-lbl">BYO API Key</span>
+              <span id="chat-key-badge" class="chat-key-badge">Zero-key / Server default</span>
+            </div>
+            <div class="chat-key-form">
+              <input id="chat-key-input" type="password" placeholder="Paste Gemini (AIza…), DeepSeek (bx-…), or OpenAI (sk-…)" autocomplete="off" />
+              <button id="btn-chat-key-save" class="mini-btn" type="button">Save</button>
+              <button id="btn-chat-key-clear" class="mini-btn ghost" type="button">Clear</button>
             </div>
           </div>
 

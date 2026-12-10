@@ -640,3 +640,32 @@ def test_covexcode_backup_key_failover(monkeypatch) -> None:
     ]
 
 
+def test_deepseek_falls_back_to_gemini_and_byo_header(monkeypatch) -> None:
+    from clausegraph import llm_client
+
+    monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "covexcode")
+    monkeypatch.setenv("COVEXCODE_API_KEY", "bx-live-dead")
+    monkeypatch.delenv("COVEXCODE_API_KEY_BACKUP", raising=False)
+    monkeypatch.delenv("COVEXCODE_API_KEYS", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza-test-gemini-fallback")
+
+    def _fake_post(url: str, headers: dict, payload: dict, timeout: float) -> dict:
+        if "generativelanguage.googleapis.com" in url:
+            return {"candidates": [{"content": {"parts": [{"text": "Gemini fallback reply"}]}}]}
+        raise RuntimeError("DeepSeek upstream error")
+
+    monkeypatch.setattr(llm_client, "_post_json", _fake_post)
+    out = llm_client.call_chat_completion("Test prompt")
+    assert out == "Gemini fallback reply"
+
+    # Per-request BYO Gemini key header inference
+    toks = llm_client.set_request_llm_override("AIza-judge-byo-key")
+    try:
+        prov, key, _, _ = llm_client.resolve_llm_config()
+        assert prov == "gemini"
+        assert key == "AIza-judge-byo-key"
+    finally:
+        llm_client.reset_request_llm_override(toks)
+
+
+

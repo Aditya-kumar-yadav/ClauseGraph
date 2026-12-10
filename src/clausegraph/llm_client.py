@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextvars
 import hashlib
 import io
 import json
@@ -22,6 +23,39 @@ _OCR_STRUCTURED_CACHE: dict[str, dict[str, Any]] = {}
 _RAPIDOCR_ENGINE: Any = None
 _RAPIDOCR_INIT_ATTEMPTED = False
 _RAPIDOCR_LOCK = threading.Lock()
+_REQUEST_API_KEY: contextvars.ContextVar[str | None] = contextvars.ContextVar("cg_req_api_key", default=None)
+_REQUEST_PROVIDER: contextvars.ContextVar[str | None] = contextvars.ContextVar("cg_req_provider", default=None)
+
+
+def infer_provider_from_key(api_key: str | None) -> str | None:
+    """Infer LLM provider from a pasted API key prefix."""
+    k = (api_key or "").strip()
+    if not k:
+        return None
+    if k.startswith("AIza"):
+        return "gemini"
+    if k.startswith("sk-ant-"):
+        return "anthropic"
+    if k.startswith("bx-"):
+        return "covexcode"
+    if k.startswith("sk-"):
+        return "openai"
+    return None
+
+
+def set_request_llm_override(api_key: str | None, provider: str | None = None) -> tuple[Any, Any]:
+    """Bind a per-request BYO API key (and optional provider) using contextvars."""
+    clean_key = (api_key or "").strip() or None
+    clean_prov = (provider or "").strip().lower() or infer_provider_from_key(clean_key)
+    t1 = _REQUEST_API_KEY.set(clean_key)
+    t2 = _REQUEST_PROVIDER.set(clean_prov)
+    return t1, t2
+
+
+def reset_request_llm_override(tokens: tuple[Any, Any]) -> None:
+    """Restore per-request BYO API key contextvars."""
+    _REQUEST_API_KEY.reset(tokens[0])
+    _REQUEST_PROVIDER.reset(tokens[1])
 
 
 def _disk_cache_enabled() -> bool:
@@ -99,9 +133,15 @@ def resolve_llm_config(
     model: str | None = None,
 ) -> tuple[str, str, str, str | None]:
     """Resolve active LLM provider, API key, model, and base URL (Covexcode prioritized)."""
-    explicit = (provider or os.getenv("CLAUSEGRAPH_LLM_PROVIDER") or "").strip().lower()
+    req_key = _REQUEST_API_KEY.get()
+    req_prov = _REQUEST_PROVIDER.get()
+    eff_api_key = (api_key or req_key or "").strip() or None
+    explicit = (provider or req_prov or os.getenv("CLAUSEGRAPH_LLM_PROVIDER") or "").strip().lower()
     if not explicit or explicit == "auto":
-        if api_key or (os.getenv("COVEXCODE_API_KEY") or "").strip():
+        inferred = infer_provider_from_key(eff_api_key)
+        if inferred:
+            chosen = inferred
+        elif eff_api_key or (os.getenv("COVEXCODE_API_KEY") or "").strip():
             chosen = "covexcode"
         elif (os.getenv("OPENAI_API_KEY") or "").strip():
             chosen = "openai"
@@ -115,24 +155,24 @@ def resolve_llm_config(
         chosen = explicit
 
     if chosen in ("covexcode", "deepseek"):
-        key = (api_key or os.getenv("COVEXCODE_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
+        key = (eff_api_key or os.getenv("COVEXCODE_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
         mdl = (model or os.getenv("COVEXCODE_MODEL") or DEFAULT_COVEXCODE_MODEL).strip()
         base_url = (os.getenv("COVEXCODE_ENDPOINT") or os.getenv("OPENAI_BASE_URL") or DEFAULT_COVEXCODE_ENDPOINT).strip()
         return "covexcode", key, mdl, base_url
 
     if chosen in ("openai", "openai_compatible", "custom"):
-        key = (api_key or os.getenv("OPENAI_API_KEY") or os.getenv("COVEXCODE_API_KEY") or "").strip()
+        key = (eff_api_key or os.getenv("OPENAI_API_KEY") or os.getenv("COVEXCODE_API_KEY") or "").strip()
         mdl = (model or os.getenv("OPENAI_MODEL") or "gpt-4o-mini").strip()
         base_url = (os.getenv("OPENAI_BASE_URL") or os.getenv("COVEXCODE_ENDPOINT") or "").strip() or None
         return "openai", key, mdl, base_url
 
     if chosen == "gemini":
-        key = (api_key or os.getenv("GEMINI_API_KEY") or "").strip()
+        key = (eff_api_key or os.getenv("GEMINI_API_KEY") or "").strip()
         mdl = (model or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
         return "gemini", key, mdl, None
 
     if chosen == "anthropic":
-        key = (api_key or os.getenv("ANTHROPIC_API_KEY") or "").strip()
+        key = (eff_api_key or os.getenv("ANTHROPIC_API_KEY") or "").strip()
         mdl = (model or os.getenv("ANTHROPIC_MODEL") or "claude-3-5-sonnet-latest").strip()
         return "anthropic", key, mdl, None
 
@@ -237,13 +277,23 @@ def call_chat_completion(
     system_prompt: str = "You are a strict compliance auditor. Return valid JSON only.",
     timeout: float = 5.0,
 ) -> str:
-    """Invoke the configured LLM provider with resolved credentials."""
+    """Invoke the configured LLM provider with automatic Gemini fallback if DeepSeek/OpenAI fails."""
     chosen, key, mdl, resolved_base = resolve_llm_config(provider, api_key, model)
+    gemini_fallback_key = (os.getenv("GEMINI_API_KEY") or "").strip()
+    gemini_fallback_model = (os.getenv("GEMINI_MODEL") or "gemini-2.5-flash").strip()
+
     if not key:
+        if chosen != "gemini" and gemini_fallback_key:
+            return call_gemini(prompt, gemini_fallback_key, gemini_fallback_model, timeout=timeout)
         raise ValueError(f"No API key configured for provider '{chosen}'.")
     eff_base = base_url if base_url is not None else resolved_base
     if chosen in ("covexcode", "openai"):
-        return call_openai_compatible(prompt, key, mdl, base_url=eff_base, system_prompt=system_prompt, timeout=timeout)
+        try:
+            return call_openai_compatible(prompt, key, mdl, base_url=eff_base, system_prompt=system_prompt, timeout=timeout)
+        except Exception:
+            if gemini_fallback_key:
+                return call_gemini(prompt, gemini_fallback_key, gemini_fallback_model, timeout=timeout)
+            raise
     if chosen == "gemini":
         return call_gemini(prompt, key, mdl, timeout=timeout)
     return call_anthropic(prompt, key, mdl, timeout=timeout)

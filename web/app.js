@@ -11,9 +11,41 @@ const SESSION_ID = (() => {
   }
 })();
 
+function getStoredByoKey() {
+  try {
+    return (localStorage.getItem("cg_byo_api_key") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function inferProviderLabel(key) {
+  if (!key) return "Zero-key / Server default";
+  if (key.startsWith("AIza")) return "Gemini (BYO Key)";
+  if (key.startsWith("sk-ant-")) return "Anthropic (BYO Key)";
+  if (key.startsWith("bx-")) return "DeepSeek / Covexcode (BYO Key)";
+  if (key.startsWith("sk-")) return "OpenAI (BYO Key)";
+  return "Custom Key Active";
+}
+
+function syncByoKeyUi() {
+  const key = getStoredByoKey();
+  const btn = document.getElementById("btn-chat-key");
+  const badge = document.getElementById("chat-key-badge");
+  const inp = document.getElementById("chat-key-input");
+  if (btn) btn.classList.toggle("has-key", Boolean(key));
+  if (badge) {
+    badge.textContent = inferProviderLabel(key);
+    badge.classList.toggle("active", Boolean(key));
+  }
+  if (inp && !inp.value && key) inp.value = key;
+}
+
 function apiFetch(url, options = {}) {
   const headers = new Headers(options.headers || {});
   headers.set("X-ClauseGraph-Session", SESSION_ID);
+  const byoKey = getStoredByoKey();
+  if (byoKey) headers.set("X-LLM-Api-Key", byoKey);
   return fetch(url, { ...options, headers });
 }
 
@@ -3797,6 +3829,41 @@ async function bootstrap() {
     if (modal && !modal.classList.contains("hidden") && modal.contains(e.target)) return;
     toggleChatPanel(false);
   });
+  syncByoKeyUi();
+  const keyBtn = document.getElementById("btn-chat-key");
+  const keyPop = document.getElementById("chat-key-pop");
+  if (keyBtn && keyPop) {
+    keyBtn.addEventListener("click", () => {
+      keyPop.classList.toggle("hidden");
+      if (!keyPop.classList.contains("hidden")) {
+        const inp = document.getElementById("chat-key-input");
+        if (inp) inp.focus();
+      }
+    });
+  }
+  const saveKeyBtn = document.getElementById("btn-chat-key-save");
+  if (saveKeyBtn) {
+    saveKeyBtn.addEventListener("click", () => {
+      const inp = document.getElementById("chat-key-input");
+      const val = (inp ? inp.value : "").trim();
+      try {
+        if (val) localStorage.setItem("cg_byo_api_key", val);
+        else localStorage.removeItem("cg_byo_api_key");
+      } catch {}
+      syncByoKeyUi();
+      if (keyPop) keyPop.classList.add("hidden");
+    });
+  }
+  const clearKeyBtn = document.getElementById("btn-chat-key-clear");
+  if (clearKeyBtn) {
+    clearKeyBtn.addEventListener("click", () => {
+      const inp = document.getElementById("chat-key-input");
+      if (inp) inp.value = "";
+      try { localStorage.removeItem("cg_byo_api_key"); } catch {}
+      syncByoKeyUi();
+    });
+  }
+
   document.getElementById("btn-chat-clear").addEventListener("click", () => {
     const box = document.getElementById("chat-messages");
     box.querySelectorAll(".chat-msg, .chat-thinking").forEach((el) => el.remove());
