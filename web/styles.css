@@ -2992,16 +2992,20 @@ body.chat-open .float-legend {
 }
 .cp-head-actions .cp-close-inline {
   position: static;
-  top: auto;
-  right: auto;
   flex-shrink: 0;
   width: 30px;
   height: 30px;
   border-radius: 8px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  outline: none;
   background: rgba(229, 72, 77, 0.12);
   border: 1px solid rgba(229, 72, 77, 0.36);
   color: #fca5a5;
+  transition: color 0.14s, border-color 0.14s, background 0.14s;
 }
+.cp-head-actions .cp-close-inline svg { width: 13px; height: 13px; }
 .cp-head-actions .cp-close-inline:hover {
   background: rgba(229, 72, 77, 0.24);
   border-color: #ef4444;
@@ -3380,9 +3384,9 @@ body.modal-open .wire-path { animation: none !important; }
   width: 28px;
   height: 28px;
   border-radius: 8px;
-  background: #0d0e12;
-  color: #a1a1aa;
-  border: 1px solid #23252f;
+  background: rgba(229, 72, 77, 0.12);
+  color: #fca5a5;
+  border: 1px solid rgba(229, 72, 77, 0.36);
   display: grid;
   place-items: center;
   cursor: pointer;
@@ -3390,7 +3394,7 @@ body.modal-open .wire-path { animation: none !important; }
   transition: color 0.14s, border-color 0.14s, background 0.14s;
 }
 .up-close svg { width: 13px; height: 13px; }
-.up-close:hover { background: #161820; color: #ffffff; border-color: #3f3f46; }
+.up-close:hover { background: rgba(229, 72, 77, 0.24); color: #ffffff; border-color: #ef4444; }
 
 .up-header {
   display: flex;
