@@ -520,7 +520,7 @@ def export_viz_html(
     actor: str | None = None,
     db_path: Path | str = DEFAULT_DB_PATH,
 ) -> str:
-    """Render a dark #0A0A0A Left-to-Right Dagre lineage explorer HTML from Relate entities."""
+    """Render a dark #0A0A0A interactive multi-column Relate lineage explorer HTML."""
     import json
 
     overview = get_graph_overview(db_path)
@@ -561,7 +561,7 @@ def export_viz_html(
       font-family: "Geist", sans-serif;
       overflow: hidden;
       height: 100vh;
-      background-image: radial-gradient(#1f1f24 1px, transparent 1px);
+      background-image: radial-gradient(#1b1b20 1px, transparent 1px);
       background-size: 22px 22px;
     }}
     .bar {{
@@ -582,17 +582,29 @@ def export_viz_html(
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(14, 14, 16, 0.92);
-      backdrop-filter: blur(8px);
-      border: 1px solid #26262a;
-      border-radius: 9px;
+      background: rgba(14, 14, 17, 0.94);
+      backdrop-filter: blur(10px);
+      border: 1px solid #26262e;
+      border-radius: 10px;
       padding: 6px 10px;
     }}
     .title {{ font-family: "Syne", "Geist", sans-serif; font-weight: 800; font-size: 13.5px; letter-spacing: -0.02em; }}
     .meta {{ font-family: "Geist Mono", monospace; font-size: 11px; color: #a1a1aa; }}
+    .search-in {{
+      background: #090a0d;
+      border: 1px solid #282a34;
+      color: #ffffff;
+      border-radius: 6px;
+      padding: 4px 9px;
+      font-family: "Geist Mono", monospace;
+      font-size: 11px;
+      width: 165px;
+      outline: none;
+    }}
+    .search-in:focus {{ border-color: #71717a; }}
     .btn {{
-      background: #141417;
-      border: 1px solid #2a2a30;
+      background: #141418;
+      border: 1px solid #2a2a32;
       color: #a1a1aa;
       border-radius: 6px;
       padding: 4px 10px;
@@ -600,21 +612,43 @@ def export_viz_html(
       font-weight: 500;
       cursor: pointer;
       text-decoration: none;
+      transition: color 0.14s, border-color 0.14s, background 0.14s;
     }}
-    .btn:hover {{ color: #ffffff; border-color: #52525b; }}
+    .btn:hover {{ color: #ffffff; border-color: #52525b; background: #1a1a20; }}
     .btn.active {{ background: #ffffff; color: #09090a; border-color: #ffffff; font-weight: 600; }}
     #cy {{ width: 100vw; height: 100vh; }}
+    .legend {{
+      position: fixed;
+      right: 14px;
+      bottom: 14px;
+      z-index: 20;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      background: rgba(14, 14, 17, 0.92);
+      backdrop-filter: blur(8px);
+      border: 1px solid #26262e;
+      border-radius: 9px;
+      padding: 7px 12px;
+      font-family: "Geist Mono", monospace;
+      font-size: 10px;
+      color: #a1a1aa;
+    }}
+    .lg-item {{ display: inline-flex; align-items: center; gap: 5px; }}
+    .lg-dot {{ width: 8px; height: 8px; border-radius: 50%; display: inline-block; }}
     .inspector {{
       position: fixed;
       left: 14px;
       bottom: 14px;
-      max-width: 480px;
+      max-width: 470px;
       z-index: 20;
-      background: rgba(14, 14, 16, 0.94);
-      border: 1px solid #3f3f46;
-      border-radius: 9px;
+      background: rgba(14, 14, 17, 0.95);
+      backdrop-filter: blur(10px);
+      border: 1px solid #2e2e38;
+      border-radius: 10px;
       padding: 10px 14px;
       font-size: 12px;
+      line-height: 1.48;
       color: #d4d4d8;
     }}
     .inspector code {{ font-family: "Geist Mono", monospace; color: #ffffff; font-size: 11px; }}
@@ -628,9 +662,12 @@ def export_viz_html(
       <span class="meta" id="stats"></span>
     </div>
     <div class="pill-group">
+      <input id="viz-search" class="search-in" type="text" placeholder="Filter node / ID…" />
       <button class="btn active" data-filter="all">All Nodes</button>
       <button class="btn" data-filter="clauses">Docs &amp; Clauses</button>
       <button class="btn" data-filter="overrides">Overrides Only</button>
+      <button class="btn" id="btn-zin" title="Zoom In">+</button>
+      <button class="btn" id="btn-zout" title="Zoom Out">−</button>
       <button class="btn" id="btn-fit">Fit</button>
     </div>
   </div>
@@ -638,10 +675,66 @@ def export_viz_html(
   <div id="inspector" class="inspector">
     Hover or click any node card to isolate its connected lineage and reveal edge labels.
   </div>
+  <div class="legend">
+    <span class="lg-item"><i class="lg-dot" style="background:#71717a"></i>Doc</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#60a5fa"></i>Actor</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#3d9e6f"></i>ALLOW</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#c94a4a"></i>DENY</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#b8933e"></i>REQUIRE</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#c084fc"></i>Action</span>
+    <span class="lg-item"><i class="lg-dot" style="background:#34d399"></i>Control</span>
+  </div>
   <script>
     const RAW = {payload};
     if (typeof cytoscapeDagre !== "undefined") cytoscape.use(cytoscapeDagre);
     document.getElementById("stats").textContent = RAW.nodes.length + " nodes · " + RAW.edges.length + " edges";
+
+    const TYPE_COLOR = {{
+      Document: "#71717a",
+      Actor: "#60a5fa",
+      Action: "#c084fc",
+      Condition: "#eab308",
+      Control: "#34d399",
+    }};
+
+    function computeStructuredPositions(nodes) {{
+      const groups = {{
+        Document: [],
+        Actor: [],
+        Clause: [],
+        Action: [],
+        Condition: [],
+        Control: [],
+      }};
+      nodes.forEach((n) => {{
+        (groups[n.type] || groups.Condition).push(n);
+      }});
+      groups.Clause.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+
+      const clauseCols = Math.max(1, Math.min(3, Math.ceil(groups.Clause.length / 13)));
+      const colSpecs = [];
+      if (groups.Document.length) colSpecs.push({{ items: groups.Document, x: 0 }});
+      if (groups.Actor.length) colSpecs.push({{ items: groups.Actor, x: 250 }});
+      const perClauseCol = Math.ceil(groups.Clause.length / clauseCols) || 1;
+      for (let c = 0; c < clauseCols; c++) {{
+        const slice = groups.Clause.slice(c * perClauseCol, (c + 1) * perClauseCol);
+        if (slice.length) colSpecs.push({{ items: slice, x: 520 + c * 220 }});
+      }}
+      const afterClauseX = 520 + clauseCols * 220 + 60;
+      if (groups.Action.length) colSpecs.push({{ items: groups.Action, x: afterClauseX }});
+      if (groups.Condition.length) colSpecs.push({{ items: groups.Condition, x: afterClauseX + 240 }});
+      if (groups.Control.length) colSpecs.push({{ items: groups.Control, x: afterClauseX + 480 }});
+
+      const pos = {{}};
+      const rowGap = 62;
+      colSpecs.forEach((col) => {{
+        const totalH = (col.items.length - 1) * rowGap;
+        col.items.forEach((n, idx) => {{
+          pos[n.id] = {{ x: col.x, y: idx * rowGap - totalH / 2 }};
+        }});
+      }});
+      return pos;
+    }}
 
     let cy = null;
     function render(filterMode) {{
@@ -652,19 +745,29 @@ def export_viz_html(
         const ids = new Set(nodes.map((n) => n.id));
         edges = RAW.edges.filter((e) => ids.has(e.source) && ids.has(e.target));
       }} else if (filterMode === "overrides") {{
-        edges = RAW.edges.filter((e) => e.type === "OVERRIDES");
+        edges = RAW.edges.filter((e) => e.type === "OVERRIDES" || e.type === "CONFLICTS_WITH");
         const ids = new Set();
         edges.forEach((e) => {{ ids.add(e.source); ids.add(e.target); }});
         nodes = RAW.nodes.filter((n) => ids.has(n.id));
       }}
 
+      const positions = computeStructuredPositions(nodes);
+      const useDagre = filterMode === "overrides" && typeof cytoscapeDagre !== "undefined";
+
       const elements = [
-        ...nodes.map((n) => ({{
-          data: {{
-            ...n,
-            disp: n.type === "Clause" ? n.id + "\\n" + (n.effect || "") : n.id,
-          }},
-        }})),
+        ...nodes.map((n) => {{
+          let borderCol = TYPE_COLOR[n.type] || "#52525b";
+          if (n.type === "Clause") {{
+            const eff = String(n.effect || "REQUIRE").toUpperCase();
+            borderCol = eff === "ALLOW" ? "#3d9e6f" : eff === "DENY" ? "#c94a4a" : "#b8933e";
+          }}
+          const shortLabel = n.type === "Document" ? (n.file_name || n.id) : n.id;
+          const disp = n.type === "Clause" ? shortLabel + "\\n" + (n.effect || "") : n.type.toUpperCase() + "\\n" + shortLabel;
+          return {{
+            data: {{ ...n, disp, borderCol }},
+            position: positions[n.id] || {{ x: 0, y: 0 }},
+          }};
+        }}),
         ...edges.map((e) => ({{ data: e }})),
       ];
 
@@ -672,21 +775,25 @@ def export_viz_html(
       cy = cytoscape({{
         container: document.getElementById("cy"),
         elements,
+        minZoom: 0.25,
+        maxZoom: 2.5,
+        wheelSensitivity: 0.22,
         style: [
           {{
             selector: "node",
             style: {{
               shape: "round-rectangle",
-              width: 118,
-              height: 36,
-              "background-color": "#141414",
-              "border-width": 1.4,
-              "border-color": "#2e2e34",
-              color: "#ffffff",
+              width: 152,
+              height: 44,
+              "background-color": "#131419",
+              "border-width": 1.6,
+              "border-color": "data(borderCol)",
+              color: "#f4f4f5",
               label: "data(disp)",
               "font-family": "Geist Mono, monospace",
-              "font-size": 9.5,
+              "font-size": 10,
               "text-wrap": "wrap",
+              "text-max-width": "138px",
               "text-valign": "center",
               "text-halign": "center",
               padding: "6px",
@@ -694,16 +801,18 @@ def export_viz_html(
           }},
           {{
             selector: 'node[type = "Document"]',
-            style: {{ "background-color": "#1c1c20", "border-color": "#52525b", width: 132 }},
+            style: {{ "background-color": "#181a22", width: 176 }},
           }},
           {{
             selector: "edge",
             style: {{
-              width: 1.2,
-              "line-color": "#2e2e34",
-              "target-arrow-color": "#2e2e34",
+              width: 1.15,
+              "line-color": "#272a34",
+              "target-arrow-color": "#272a34",
               "target-arrow-shape": "triangle",
+              "arrow-scale": 0.75,
               "curve-style": "bezier",
+              opacity: 0.55,
               label: "",
               "font-family": "Geist Mono, monospace",
               "font-size": 8.5,
@@ -715,28 +824,29 @@ def export_viz_html(
           }},
           {{
             selector: 'edge[type = "OVERRIDES"]',
-            style: {{ "line-style": "dashed", "line-color": "#71717a", "target-arrow-color": "#71717a", width: 1.8 }},
+            style: {{ "line-style": "dashed", "line-color": "#f59e0b", "target-arrow-color": "#f59e0b", width: 1.8, opacity: 0.85 }},
           }},
-          {{ selector: ".dim", style: {{ opacity: 0.12 }} }},
+          {{
+            selector: 'edge[type = "CONFLICTS_WITH"]',
+            style: {{ "line-style": "dotted", "line-color": "#ef4444", "target-arrow-color": "#ef4444", width: 2.0, opacity: 0.9 }},
+          }},
+          {{
+            selector: 'edge[type = "SATISFIES"]',
+            style: {{ "line-color": "#34d399", "target-arrow-color": "#34d399", opacity: 0.6 }},
+          }},
+          {{ selector: ".dim", style: {{ opacity: 0.1 }} }},
           {{
             selector: "node.hi",
-            style: {{ "border-color": "#ffffff", "border-width": 2, "background-color": "#1b1b1f", opacity: 1 }},
+            style: {{ "border-color": "#ffffff", "border-width": 2.2, "background-color": "#1c1e26", opacity: 1 }},
           }},
           {{
             selector: "edge.hi",
-            style: {{ label: "data(type)", "line-color": "#ffffff", "target-arrow-color": "#ffffff", width: 2.2, opacity: 1 }},
+            style: {{ label: "data(type)", "line-color": "#ffffff", "target-arrow-color": "#ffffff", width: 2.1, opacity: 1 }},
           }},
         ],
-        layout: {{
-          name: typeof cytoscapeDagre !== "undefined" ? "dagre" : "breadthfirst",
-          rankDir: "LR",
-          acyclicer: "greedy",
-          nodeSep: 22,
-          rankSep: 88,
-          edgeSep: 12,
-          padding: 40,
-          animate: false,
-        }},
+        layout: useDagre
+          ? {{ name: "dagre", rankDir: "LR", acyclicer: "greedy", nodeSep: 28, rankSep: 96, padding: 54, animate: false }}
+          : {{ name: "preset", fit: true, padding: 54 }},
       }});
 
       const focusNeighborhood = (node) => {{
@@ -748,7 +858,7 @@ def export_viz_html(
         if (d.type === "Clause") {{
           box.innerHTML = "<code>" + d.id + " · " + (d.file_name || "") + ":" + (d.line_ref || "") + "</code><br>" + (d.text || "");
         }} else {{
-          box.innerHTML = "<code>" + d.type + ": " + d.id + "</code> (" + (d.label || d.id) + ")";
+          box.innerHTML = "<code>" + d.type + ": " + d.id + "</code>" + (d.label && d.label !== d.id ? " (" + d.label + ")" : "");
         }}
       }};
 
@@ -764,6 +874,27 @@ def export_viz_html(
       }});
     }}
 
+    document.getElementById("viz-search").addEventListener("input", (e) => {{
+      if (!cy) return;
+      const q = e.target.value.trim().toLowerCase();
+      if (!q) {{
+        cy.elements().removeClass("dim hi");
+        return;
+      }}
+      const matches = cy.nodes().filter((n) => {{
+        const d = n.data();
+        return String(d.id || "").toLowerCase().includes(q)
+          || String(d.file_name || "").toLowerCase().includes(q)
+          || String(d.label || "").toLowerCase().includes(q);
+      }});
+      if (matches.length) {{
+        const hood = matches.closedNeighborhood();
+        cy.elements().addClass("dim").removeClass("hi");
+        hood.removeClass("dim").addClass("hi");
+        cy.animate({{ fit: {{ eles: matches, padding: 140 }} }}, {{ duration: 240 }});
+      }}
+    }});
+
     document.querySelectorAll("[data-filter]").forEach((btn) => {{
       btn.addEventListener("click", () => {{
         document.querySelectorAll("[data-filter]").forEach((b) => b.classList.remove("active"));
@@ -771,7 +902,9 @@ def export_viz_html(
         render(btn.dataset.filter);
       }});
     }});
-    document.getElementById("btn-fit").addEventListener("click", () => cy && cy.fit(undefined, 36));
+    document.getElementById("btn-zin").addEventListener("click", () => cy && cy.zoom({{ level: cy.zoom() * 1.25, renderedPosition: {{ x: window.innerWidth / 2, y: window.innerHeight / 2 }} }}));
+    document.getElementById("btn-zout").addEventListener("click", () => cy && cy.zoom({{ level: cy.zoom() * 0.8, renderedPosition: {{ x: window.innerWidth / 2, y: window.innerHeight / 2 }} }}));
+    document.getElementById("btn-fit").addEventListener("click", () => cy && cy.fit(undefined, 54));
     render("all");
   </script>
 </body>
