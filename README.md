@@ -94,11 +94,14 @@ python tests/eval_benchmark.py
 clausegraph serve
 ```
 
-Open **http://127.0.0.1:8000** in your browser. Drop a PDF / TXT / Markdown / JSON policy file, ask a rule question, or click one of the 4 preset scenarios (`EU PII Override`, `Vendor DB Conflict`, `AI Gateway Loop`, `Non-EU Fallback`) to trace the interactive node-wire graph, side-by-side Vector RAG vs. Relate Graph proof, and executed Cypher.
+Open **http://127.0.0.1:8000** in your browser. Drop a PDF / PNG / JPG / TXT / Markdown / JSON policy file, toggle live conditions on the left-to-right node-wire canvas, click any wire for its Relate Cypher proof, ask grounded questions in **ClauseGraph Solver**, or run the 4 preset scenarios (`EU PII Override`, `Vendor DB Conflict`, `AI Gateway Loop`, `Non-EU Fallback`).
 
 ### 4. CLI & MCP usage
 
 ```bash
+# 1-command terminal audit (24/24 benchmark + conflicts + cycles)
+python -m clausegraph audit
+
 # Scan the entire graph for cross-document conflicts, cycles, and loopholes
 clausegraph scan
 
@@ -115,31 +118,54 @@ clausegraph blast --control GDPR-Art28
 # Rebuild data/policies.rl from data/sample_packs/ (both `build` and `ingest` work)
 python -m clausegraph build
 
-# Serve the committed .rl store as a read-only MCP server (copy mcp/mcp_config.example.json)
+# Serve the committed .rl store as a read-only MCP server (verified with Relate v1.6.0)
 relate serve --database :memory: --load ./data/policies.rl --mcp stdio --read-only
+```
+
+Ready-to-copy MCP configuration ([`mcp/mcp_config.example.json`](mcp/mcp_config.example.json)) for Cursor or Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "clausegraph-relate": {
+      "command": "relate",
+      "args": [
+        "serve",
+        "--database",
+        ":memory:",
+        "--load",
+        "./data/policies.rl",
+        "--mcp",
+        "stdio",
+        "--read-only"
+      ]
+    }
+  }
+}
 ```
 
 ---
 
 ## Honest Limits
 
-- **Deterministic parser scope:** Structured Markdown (`### [CLAUSE-ID]` + metadata bullets) and JSON packs yield exact explicit `OVERRIDES` / `UNLESS` / `EXEMPTS` edges. Uploaded free-form `.pdf` and `.txt` documents are parsed deterministically using `pypdf` and keyword heuristics, so implicit cross-document overrides in raw prose may require explicit Markdown/JSON rules or an optional LLM pass.
+- **Deterministic parser scope:** Structured Markdown (`### [CLAUSE-ID]` + metadata bullets) and JSON packs yield exact explicit `OVERRIDES` / `UNLESS` / `EXEMPTS` edges. Uploaded free-form `.pdf`, `.txt`, and image documents are parsed deterministically using `PyMuPDF` / `pypdf`, `RapidOCR` (cross-platform ONNX), and section-aware deontic chunking, so implicit cross-document overrides in raw prose may require explicit Markdown/JSON rules or an optional LLM pass.
 - **Scenario vocabulary:** Zero-key natural-language evaluation maps common terms and negations onto the modeled `Actor`, `Action`, and `Condition` identifiers; custom phrasing outside those aliases works best with an optional BYO API key.
 - **Single-process `.rl` write lock:** Relate single-file `.rl` stores allow one writer at a time (`ADR-0136`), so `clausegraph serve` opens `data/policies.rl` `read_only=True` and MCP uses `--database :memory: --load ./data/policies.rl --read-only`.
 
-### 5. Optional BYO API Key (AI Policy Reviewer)
+### 5. Optional BYO API Key (AI Solver & Vision OCR)
 
-ClauseGraph runs all core graph queries, conflict audits, vector comparisons, PDF/Markdown ingestion, and UI views **with zero API keys**. To test natural-language AI question parsing + quote-verified synthesis:
+ClauseGraph runs all core graph queries, conflict audits, vector comparisons, PDF/image ingestion (via PyMuPDF + RapidOCR), and UI views **with zero API keys**. To enable LLM-assisted clause extraction and natural-language synthesis in **ClauseGraph Solver**:
 
-1. Copy `.env.example` to `.env` and set one provider key, **or** paste your key directly into the **Optional API key** section in the UI (keys are never saved or logged):
+1. Copy `.env.example` to `.env` (or configure environment variables on your deployment host) and set one provider key:
 
 | Provider | Env Variable | Default Model |
 | :--- | :--- | :--- |
+| Covexcode (`COVEXCODE_ENDPOINT`) | `COVEXCODE_API_KEY` | `deepseek-v4-flash` |
 | OpenAI (or `OPENAI_BASE_URL` compatible) | `OPENAI_API_KEY` | `gpt-4o-mini` |
 | Google Gemini | `GEMINI_API_KEY` | `gemini-2.5-flash` |
 | Anthropic | `ANTHROPIC_API_KEY` | `claude-3-5-sonnet-latest` |
 
-Python verifies in code that every cited clause ID and verbatim quote returned by the model exists in `data/policies.rl`.
+Off-topic prompts are refused in code before invoking any LLM, and every claim is grounded against the subgraph returned from `data/policies.rl`.
 
 ---
 
@@ -153,5 +179,6 @@ Python verifies in code that every cited clause ID and verbatim quote returned b
 ## Tools, AI use, and License
 
 - **License:** [MIT](LICENSE)
-- **Third-party libraries:** `relate-db` (1.6.0), `fastapi`, `uvicorn`, `fastembed` (`BAAI/bge-small-en-v1.5`), `neo4j-viz`, `pypdf`, `python-multipart`, `pytest`, plus a zero-dependency HTML/SVG interactive node-wire canvas.
+- **Third-party libraries:** `relate-db` (1.6.0), `fastapi`, `uvicorn`, `fastembed` (`BAAI/bge-small-en-v1.5`), `neo4j-viz`, `pypdf`, `pymupdf`, `rapidocr-onnxruntime`, `pillow`, `python-multipart`, `pytest`, plus a zero-dependency HTML/SVG interactive node-wire canvas.
+- **AI tools used:** AI coding assistance was used during development, testing, and UI refinement. Core graph evaluation (`evaluate_scenario`, `scan_conflicts_and_cycles`, `control_blast_radius`) and the 24/24 benchmark run deterministically in Python/Relate Cypher with zero API keys; optional LLM synthesis (`COVEXCODE_API_KEY` / `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY`) is strictly grounded on the returned `.rl` subgraph.
 - **AI disclosure:** All policy packs, graph schema, Cypher queries, tests, and UI were designed and implemented during the Relate by Neo4j Hackathon contest period with AI coding assistance (Antigravity) and verified through automated tests and benchmark runs.
