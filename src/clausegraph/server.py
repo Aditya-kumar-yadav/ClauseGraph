@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+import anyio
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
@@ -197,6 +198,79 @@ def api_benchmark(request: Request, refresh: bool = False) -> dict[str, Any]:
     return _BENCHMARK_CACHE[cache_key]
 
 
+def _serialize_clause(c: Any) -> dict[str, Any]:
+    return {
+        "id": c.id,
+        "title": c.title,
+        "text": c.text,
+        "effect": c.effect,
+        "section": c.section,
+        "file_name": c.file_name,
+        "line_ref": c.line_ref,
+        "actors": c.actors,
+        "actions": c.actions,
+        "requires": c.requires,
+        "unless_conds": c.unless,
+        "controls": c.controls,
+    }
+
+
+def _build_upload_payload(
+    docs: Any,
+    safe_names: str | list[str],
+    stats: dict[str, Any],
+    status: str,
+    cache_hit: bool = False,
+    doc_cache_flags: list[bool] | None = None,
+) -> dict[str, Any]:
+    doc_list = docs if isinstance(docs, list) else [docs]
+    name_list = safe_names if isinstance(safe_names, list) else [safe_names]
+    all_clauses = [c for d in doc_list for c in d.clauses]
+    actionable = [c for c in all_clauses if c.actors and c.actions]
+    first_clause = next((c for c in actionable if c.requires or c.overrides), actionable[0] if actionable else None)
+    focus = (
+        {
+            "actor": first_clause.actors[0],
+            "action": first_clause.actions[0],
+            "conditions": first_clause.requires or first_clause.when,
+        }
+        if first_clause
+        else None
+    )
+    primary_doc = doc_list[0]
+    primary_name = name_list[0]
+    preview_text = "\n\n".join(f"[{c.id}] ({c.file_name}) {c.title}\n{c.text}" for c in all_clauses[:8])[:2000]
+    serialized_docs = [
+        {
+            "id": d.id,
+            "title": d.title,
+            "file": fname,
+            "clause_count": len(d.clauses),
+            "cache_hit": doc_cache_flags[idx] if doc_cache_flags and idx < len(doc_cache_flags) else cache_hit,
+            "clauses": [_serialize_clause(c) for c in d.clauses],
+        }
+        for idx, (d, fname) in enumerate(zip(doc_list, name_list))
+    ]
+    return {
+        "status": status,
+        "file": primary_name,
+        "files": name_list,
+        "file_count": len(name_list),
+        "stats": stats,
+        "focus": focus,
+        "clause_count": len(all_clauses),
+        "preview_text": preview_text,
+        "cache_hit": cache_hit,
+        "uploaded_doc": {
+            "id": primary_doc.id if len(doc_list) == 1 else "BATCH",
+            "title": primary_doc.title if len(doc_list) == 1 else f"{len(doc_list)} Uploaded Files",
+            "file": primary_name,
+            "clauses": [_serialize_clause(c) for c in all_clauses],
+        },
+        "uploaded_docs": serialized_docs,
+    }
+
+
 @app.post("/api/import-policy")
 def api_import_policy(req: ImportPolicyRequest, request: Request) -> dict[str, Any]:
     sid = _resolve_session_id(request)
@@ -216,78 +290,160 @@ def api_import_policy(req: ImportPolicyRequest, request: Request) -> dict[str, A
         raise HTTPException(status_code=400, detail=f"Failed to compile policy: {exc}") from exc
     _BENCHMARK_CACHE.pop(sid or "__default__", None)
     doc = load_policy_packs([target])[0]
-    actionable = [c for c in doc.clauses if c.actors and c.actions]
-    first_clause = next((c for c in actionable if c.requires or c.overrides), actionable[0] if actionable else None)
-    focus = (
-        {
-            "actor": first_clause.actors[0],
-            "action": first_clause.actions[0],
-            "conditions": first_clause.requires or first_clause.when,
-        }
-        if first_clause
-        else None
-    )
-    preview_text = "\n\n".join(f"[{c.id}] {c.title}\n{c.text}" for c in doc.clauses[:6])[:1600]
+    return _build_upload_payload([doc], [safe_name], stats, status="imported")
+
+
+@app.post("/api/prescan-file")
+async def api_prescan_file(
+    request: Request,
+    file: UploadFile = File(...),
+) -> dict[str, Any]:
+    """Run fast, zero-LLM offline pre-extraction immediately when a file is dropped/added."""
+    from clausegraph.ingest import extract_offline_preview
+
+    safe_name = Path(file.filename or "uploaded_policy.txt").name
+    allowed_exts = (".pdf", ".md", ".txt", ".json", ".png", ".jpg", ".jpeg", ".webp")
+    if not safe_name.lower().endswith(allowed_exts):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file '{safe_name}'. Supported: .pdf, .md, .txt, .json, .png, .jpg, .webp",
+        )
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        mb_limit = MAX_UPLOAD_BYTES // (1024 * 1024)
+        raise HTTPException(status_code=413, detail=f"'{safe_name}' exceeds {mb_limit} MB limit.")
+
+    sid = _resolve_session_id(request)
+    custom_dir, _ = _writable_paths(sid)
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    target = custom_dir / safe_name
+    target.write_bytes(raw)
+
+    try:
+        doc, engine, was_cached = await anyio.to_thread.run_sync(extract_offline_preview, raw, safe_name)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Pre-scan issue on '{safe_name}': {exc}") from exc
+
     return {
-        "status": "imported",
+        "status": "prescanned",
         "file": safe_name,
-        "stats": stats,
-        "focus": focus,
+        "bytes": len(raw),
         "clause_count": len(doc.clauses),
-        "preview_text": preview_text,
+        "engine": engine,
+        "cache_hit": was_cached,
+        "preview_text": "\n".join(f"[{c.id}] {c.text}" for c in doc.clauses[:4])[:600],
     }
 
 
 @app.post("/api/upload-file")
 async def api_upload_file(
     request: Request,
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(default=None),
+    files: list[UploadFile] = File(default=[]),
     include_samples: bool = Form(True),
 ) -> dict[str, Any]:
+    import hashlib
+    from clausegraph.ingest import MAX_PDF_PAGES, _PDF_PAGES_CACHE
+    from clausegraph.llm_client import _OCR_STRUCTURED_CACHE, get_disk_cache_json
+
+    upload_list = [f for f in ([file] + list(files)) if f is not None and f.filename]
+    if not upload_list:
+        raise HTTPException(status_code=400, detail="No files provided.")
+    if len(upload_list) > 10:
+        raise HTTPException(status_code=400, detail="Maximum 10 files allowed per batch upload.")
+
     sid = _resolve_session_id(request)
     custom_dir, target_db = _writable_paths(sid)
-    safe_name = Path(file.filename or "uploaded_policy.txt").name
-    if not safe_name.lower().endswith((".pdf", ".md", ".txt", ".json", ".png", ".jpg", ".jpeg", ".webp")):
-        raise HTTPException(status_code=400, detail="Supported formats: .pdf, .md, .txt, .json, .png, .jpg, .webp")
-    raw = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(raw) > MAX_UPLOAD_BYTES:
-        mb_limit = MAX_UPLOAD_BYTES // (1024 * 1024)
-        raise HTTPException(status_code=413, detail=f"Uploaded file exceeds {mb_limit} MB limit for live extraction.")
     custom_dir.mkdir(parents=True, exist_ok=True)
-    target = custom_dir / safe_name
-    target.write_bytes(raw)
+
+    saved_targets: list[Path] = []
+    saved_names: list[str] = []
+    used_batch_names: set[str] = set()
+    parsed_docs: list[Any] = []
+    cache_flags: list[bool] = []
+    total_bytes = 0
+    allowed_exts = (".pdf", ".md", ".txt", ".json", ".png", ".jpg", ".jpeg", ".webp")
+    page_limit = int(os.getenv("CLAUSEGRAPH_MAX_PDF_PAGES", str(MAX_PDF_PAGES)))
+
     try:
-        doc = load_policy_packs([target])[0]
-        if not doc.clauses:
-            raise ValueError(f"No readable policy clauses found inside '{safe_name}'.")
+        for batch_idx, up in enumerate(upload_list, start=1):
+            raw_name = Path(up.filename or f"doc_{batch_idx}.txt").name
+            if not raw_name.lower().endswith(allowed_exts):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Unsupported file '{raw_name}'. Supported: .pdf, .md, .txt, .json, .png, .jpg, .webp",
+                )
+            safe_name = raw_name
+            if safe_name in used_batch_names:
+                p_obj = Path(raw_name)
+                n_suffix = 2
+                while f"{p_obj.stem}_{n_suffix}{p_obj.suffix}" in used_batch_names:
+                    n_suffix += 1
+                safe_name = f"{p_obj.stem}_{n_suffix}{p_obj.suffix}"
+            used_batch_names.add(safe_name)
+
+            raw = await up.read(MAX_UPLOAD_BYTES + 1)
+            if len(raw) > MAX_UPLOAD_BYTES:
+                mb_limit = MAX_UPLOAD_BYTES // (1024 * 1024)
+                raise HTTPException(status_code=413, detail=f"'{safe_name}' exceeds {mb_limit} MB limit.")
+            total_bytes += len(raw)
+            if total_bytes > MAX_UPLOAD_BYTES * 3:
+                raise HTTPException(status_code=413, detail="Total batch upload size exceeds 15 MB limit.")
+
+            digest = hashlib.sha256(raw).hexdigest()
+            suffix = Path(safe_name).suffix.lower()
+            was_cached = False
+            if suffix in (".png", ".jpg", ".jpeg", ".webp"):
+                was_cached = any(k.startswith(digest) for k in _OCR_STRUCTURED_CACHE) or bool(
+                    get_disk_cache_json("ocr", f"{digest}_v4_offline")
+                )
+            elif suffix == ".pdf":
+                pdf_key = f"{digest}_p{page_limit}"
+                was_cached = pdf_key in _PDF_PAGES_CACHE or bool(get_disk_cache_json("pdf", pdf_key))
+
+            target = custom_dir / safe_name
+            target.write_bytes(raw)
+            saved_targets.append(target)
+
+            loaded_batch = await anyio.to_thread.run_sync(load_policy_packs, [target])
+            doc = loaded_batch[0]
+            if not doc.clauses:
+                raise ValueError(f"No readable policy clauses found inside '{safe_name}'.")
+            doc.file_name = safe_name
+            for cl in doc.clauses:
+                cl.file_name = safe_name
+            saved_names.append(safe_name)
+            parsed_docs.append(doc)
+            cache_flags.append(was_cached)
+
+        # Build Relate .rl store + 384-dim vector index ONCE after all files finish extracting
         if include_samples:
-            stats = build_store(packs_dir=DEFAULT_PACKS_DIR, db_path=target_db, extra_dirs=[custom_dir])
+            stats = await anyio.to_thread.run_sync(
+                lambda: build_store(packs_dir=DEFAULT_PACKS_DIR, db_path=target_db, extra_dirs=[custom_dir])
+            )
         else:
-            stats = build_store(packs_dir=custom_dir, db_path=target_db)
+            stats = await anyio.to_thread.run_sync(
+                lambda: build_store(packs_dir=custom_dir, db_path=target_db)
+            )
+    except HTTPException:
+        for t in saved_targets:
+            t.unlink(missing_ok=True)
+        raise
     except Exception as exc:
-        target.unlink(missing_ok=True)
-        raise HTTPException(status_code=400, detail=f"Could not parse '{safe_name}': {exc}") from exc
+        for t in saved_targets:
+            t.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Batch extraction failed: {exc}") from exc
+
     _BENCHMARK_CACHE.pop(sid or "__default__", None)
-    actionable = [c for c in doc.clauses if c.actors and c.actions]
-    first_clause = next((c for c in actionable if c.requires or c.overrides), actionable[0] if actionable else None)
-    focus = (
-        {
-            "actor": first_clause.actors[0],
-            "action": first_clause.actions[0],
-            "conditions": first_clause.requires or first_clause.when,
-        }
-        if first_clause
-        else None
+    all_cached = bool(cache_flags) and all(cache_flags)
+    return _build_upload_payload(
+        parsed_docs,
+        saved_names,
+        stats,
+        status="uploaded",
+        cache_hit=all_cached,
+        doc_cache_flags=cache_flags,
     )
-    preview_text = "\n\n".join(f"[{c.id}] {c.title}\n{c.text}" for c in doc.clauses[:6])[:1600]
-    return {
-        "status": "uploaded",
-        "file": safe_name,
-        "stats": stats,
-        "focus": focus,
-        "clause_count": len(doc.clauses),
-        "preview_text": preview_text,
-    }
 
 
 @app.get("/api/uploaded-file/{filename}")

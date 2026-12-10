@@ -154,3 +154,154 @@ def test_pymupdf_layout_extraction_and_scanned_pdf_fallback(monkeypatch) -> None
     scanned_pages = _extract_pdf_pages(scanned_bytes, file_name="scanned.pdf")
     assert len(scanned_pages) == 1
     assert "export" in scanned_pages[0][1].lower() or "contractor" in scanned_pages[0][1].lower()
+
+
+def test_persistent_disk_cache_avoids_repeat_llm_calls(monkeypatch, tmp_path) -> None:
+    monkeypatch.setenv("CLAUSEGRAPH_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-cache-test")
+    monkeypatch.setenv("COVEXCODE_API_KEY", "")
+    monkeypatch.setenv("CLAUSEGRAPH_LLM_PROVIDER", "openai")
+    llm_client._OCR_CACHE.clear()
+    llm_client._OCR_STRUCTURED_CACHE.clear()
+
+    calls = 0
+
+    def fake_post(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "verbatim_text": "Vendors must rotate keys every 30 days.",
+                                "clauses": [
+                                    {
+                                        "id": "IMG-1",
+                                        "title": "Key Rotation",
+                                        "effect": "REQUIRE",
+                                        "actors": ["Vendor"],
+                                        "actions": ["RotateKeys"],
+                                        "requires": [],
+                                        "unless": [],
+                                        "overrides": [],
+                                        "verbatim_quote": "Vendors must rotate keys every 30 days.",
+                                        "section": "Security",
+                                        "line_start": 1,
+                                        "line_end": 1,
+                                    }
+                                ],
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+
+    monkeypatch.setattr(llm_client, "_post_json", fake_post)
+
+    first = llm_client.call_vision_structured(b"same-image-payload", "img.png")
+    assert first["cache_hit"] is False
+    assert calls == 1
+
+    # Simulate process restart by wiping RAM dicts; disk SHA-256 cache must prevent another LLM call
+    llm_client._OCR_CACHE.clear()
+    llm_client._OCR_STRUCTURED_CACHE.clear()
+    second = llm_client.call_vision_structured(b"same-image-payload", "img.png")
+    assert second["cache_hit"] is True
+    assert calls == 1
+    assert second["clauses"][0]["id"] == "IMG-1"
+
+
+def test_license_agreement_numbered_sections_and_negation_effects() -> None:
+    sla_text = (
+        "SOFTWARELICENSEAGREEMENT\n\n"
+        "1. Grant of License\n"
+        "1.1 Licensor grants Licensee a non-exclusive, non-transferable license to use the Software.\n\n"
+        "2. Restrictions\n"
+        "Licensee shall not sublicense, distribute, or reverse engineer the Software.\n\n"
+        "3. Data Privacy: Provider will not share or sell customer personal data.\n\n"
+        "4. Liability\n"
+        "Licensee must indemnify Licensor against third-party claims.\n"
+    )
+    doc = parse_freeform_document(sla_text, file_name="images.png", page_num=1)
+    assert len(doc.clauses) == 4
+    c1, c2, c3, c4 = doc.clauses
+
+    assert all("SOFTWARELICENSEAGREEMENT" not in c.section for c in doc.clauses)
+    assert c1.section == "1. Grant of License" and c1.effect == "ALLOW"
+    assert c2.section == "2. Restrictions" and c2.effect == "DENY"
+    assert c3.section == "3. Data Privacy" and c3.effect == "DENY"
+    assert c4.section == "4. Liability" and c4.effect == "REQUIRE"
+
+
+def test_cross_file_actor_normalization_and_clause_dedup(tmp_path) -> None:
+    from clausegraph.ingest import build_store
+
+    f1 = tmp_path / "privacy_v1.txt"
+    f2 = tmp_path / "privacy_v2.txt"
+    f1.write_text("Subcontractors must encrypt customer records before transit.", encoding="utf-8")
+    f2.write_text("Subcontractor shall not export personal data without prior written consent.", encoding="utf-8")
+
+    db_path = tmp_path / "batch.rl"
+    stats = build_store(packs_dir=tmp_path, db_path=db_path)
+    assert stats["documents"] == 2
+    assert stats["clauses"] == 2
+
+    from clausegraph.db import open_readonly_db, fetch_rows
+
+    with open_readonly_db(db_path) as db:
+        actors = fetch_rows(db.execute("MATCH (a:Actor) RETURN a.name AS name"))
+        clauses = fetch_rows(db.execute("MATCH (c:Clause) RETURN c.id AS id ORDER BY c.id"))
+    assert len({r["id"] for r in clauses}) == 2
+    assert any(r["name"] == "Subcontractor" for r in actors)
+
+
+def test_ocr_upscale_domain_prefix_and_unauthorized_deny() -> None:
+    small_png = _render_text_png(["Access Control", "Unauthorized access is strictly prohibited."], width=500)
+    prepped = llm_client._prepare_ocr_image(small_png)
+    assert prepped.width == 1000
+    tiny_png = _render_text_png(["Access Control"], width=400)
+    assert llm_client._prepare_ocr_image(tiny_png).width == 1200
+
+    doc = parse_freeform_document(
+        "ACCESS CONTROL\nUnauthorized access to production records is disallowed.\n",
+        file_name="images.png",
+        page_num=1,
+    )
+    assert len(doc.clauses) == 1
+    assert doc.clauses[0].id.startswith("SEC-")
+    assert doc.clauses[0].effect == "DENY"
+
+
+def test_nda_confidential_heading_and_obtaining_consent_live_flip(tmp_path) -> None:
+    from clausegraph.graph_engine import evaluate_scenario
+    from clausegraph.ingest import build_store
+
+    nda = (
+        "PARTIES\n"
+        "Agreement between Disclosing Party and Receiving Party.\n\n"
+        "CONFIDENTIAL INFORMATION\n"
+        "Receiving Party agrees not to disclose Confidential Information to third parties without obtaining consent.\n"
+    )
+    txt_file = tmp_path / "nda_contract.txt"
+    txt_file.write_text(nda, encoding="utf-8")
+
+    db_path = tmp_path / "nda.rl"
+    build_store(packs_dir=tmp_path, db_path=db_path)
+
+    parsed = parse_freeform_document(nda, file_name="images.png", page_num=1)
+    assert len(parsed.clauses) == 1
+    cl = parsed.clauses[0]
+    assert cl.section == "CONFIDENTIAL INFORMATION"
+    assert cl.effect == "DENY"
+    assert "ObtainingConsent" in cl.unless
+
+    denied_res = evaluate_scenario(cl.actors[0], cl.actions[0], [], db_path=db_path)
+    assert denied_res["verdict"] == "DENIED"
+    assert "ObtainingConsent" in denied_res["missing_conditions"]
+
+    allowed_res = evaluate_scenario(cl.actors[0], cl.actions[0], ["ObtainingConsent"], db_path=db_path)
+    assert allowed_res["verdict"] == "ALLOWED"
+    assert allowed_res["lifted_clauses"]

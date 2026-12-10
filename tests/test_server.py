@@ -328,6 +328,38 @@ def test_api_session_isolation_keeps_baseline_immutable() -> None:
         assert r_rst.json()["stats"]["clauses"] == 25
 
 
+def test_api_upload_returns_uploaded_doc_and_hits_image_cache(monkeypatch) -> None:
+    import io
+    from PIL import Image, ImageDraw
+    from clausegraph import llm_client
+
+    for var in ("CLAUSEGRAPH_LLM_PROVIDER", "COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    llm_client._OCR_CACHE.clear()
+    llm_client._OCR_STRUCTURED_CACHE.clear()
+
+    img = Image.new("RGB", (920, 180), "white")
+    draw = ImageDraw.Draw(img)
+    draw.text((30, 60), "Receiving Party shall not disclose Confidential Information without approval.", fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    raw_png = buf.getvalue()
+
+    headers = {"X-ClauseGraph-Session": "cache_ui_sess"}
+    try:
+        r1 = client.post("/api/upload-file", headers=headers, files={"file": ("shot.png", raw_png, "image/png")})
+        assert r1.status_code == 200
+        b1 = r1.json()
+        assert b1["cache_hit"] is False
+        assert b1["uploaded_doc"]["clauses"]
+
+        r2 = client.post("/api/upload-file", headers=headers, files={"file": ("shot.png", raw_png, "image/png")})
+        assert r2.status_code == 200
+        assert r2.json()["cache_hit"] is True
+    finally:
+        client.post("/api/reset-store", headers=headers)
+
+
 def test_api_upload_size_and_pdf_page_limits(monkeypatch) -> None:
     import pymupdf
     import clausegraph.server as srv
@@ -355,3 +387,94 @@ def test_api_upload_size_and_pdf_page_limits(monkeypatch) -> None:
     )
     assert r_pdf.status_code == 400
     assert "max allowed: 1 pages" in r_pdf.json()["detail"]
+
+
+def test_api_batch_upload_multiple_files_merges_entities_once() -> None:
+    import io
+    import pymupdf
+
+    doc = pymupdf.open()
+    pg = doc.new_page()
+    pg.insert_text((60, 60), "VENDOR POLICY\nContractors must maintain SOC2 compliance before accessing production logs.")
+    pdf_bytes = doc.tobytes()
+    doc.close()
+
+    txt_bytes = b"Contractors shall not export personal data without WrittenCISOApproval."
+    headers = {"X-ClauseGraph-Session": "batch_multi_sess"}
+    try:
+        r_batch = client.post(
+            "/api/upload-file",
+            headers=headers,
+            files=[
+                ("files", ("vendor_pack.pdf", pdf_bytes, "application/pdf")),
+                ("files", ("privacy_rule.txt", txt_bytes, "text/plain")),
+            ],
+            data={"include_samples": "true"},
+        )
+        assert r_batch.status_code == 200
+        body = r_batch.json()
+        assert body["file_count"] == 2
+        assert body["files"] == ["vendor_pack.pdf", "privacy_rule.txt"]
+        assert body["clause_count"] >= 2
+        assert body["stats"]["documents"] == 6
+        assert len(body["uploaded_docs"]) == 2
+    finally:
+        client.post("/api/reset-store", headers=headers)
+
+
+def test_api_prescan_file_runs_zero_llm_offline(monkeypatch) -> None:
+    import io
+    from PIL import Image, ImageDraw
+    from clausegraph import llm_client
+
+    monkeypatch.setenv("COVEXCODE_API_KEY", "bx-should-not-be-called")
+    monkeypatch.setattr(
+        llm_client,
+        "_post_json",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("LLM should not run during prescan")),
+    )
+
+    img = Image.new("RGB", (900, 180), "white")
+    draw = ImageDraw.Draw(img)
+    draw.text((30, 60), "Contractors must not export Confidential Data without approval.", fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    headers = {"X-ClauseGraph-Session": "prescan_offline_sess"}
+    try:
+        r_pre = client.post(
+            "/api/prescan-file",
+            headers=headers,
+            files={"file": ("prescan.png", buf.getvalue(), "image/png")},
+        )
+        assert r_pre.status_code == 200
+        body = r_pre.json()
+        assert body["status"] == "prescanned"
+        assert body["clause_count"] >= 1
+        assert body["engine"] in ("rapidocr", "windows_ocr", "cache")
+    finally:
+        client.post("/api/reset-store", headers=headers)
+
+
+def test_api_duplicate_batch_filenames_disambiguated() -> None:
+    headers = {"X-ClauseGraph-Session": "dup_names_sess"}
+    f1 = b"ACCESS CONTROL\nUnauthorized access is strictly prohibited across production servers."
+    f2 = b"DATA PRIVACY\nVendors will not share personal customer data with unauthorized third parties."
+    try:
+        r = client.post(
+            "/api/upload-file",
+            headers=headers,
+            files=[
+                ("files", ("images.txt", f1, "text/plain")),
+                ("files", ("images.txt", f2, "text/plain")),
+            ],
+            data={"include_samples": "true"},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["files"] == ["images.txt", "images_2.txt"]
+        assert body["stats"]["documents"] == 6
+        assert all(c["effect"] == "DENY" for c in body["uploaded_doc"]["clauses"])
+        assert not any(c["id"].startswith("IMAGES-") for c in body["uploaded_doc"]["clauses"])
+    finally:
+        client.post("/api/reset-store", headers=headers)
