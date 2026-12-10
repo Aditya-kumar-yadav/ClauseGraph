@@ -57,6 +57,10 @@ def main() -> None:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8000)
 
+    p_audit = sub.add_parser("audit", help="Print 24-scenario benchmark accuracy + graph conflicts & cycles")
+    p_audit.add_argument("--db", type=Path, default=DEFAULT_DB_PATH)
+    p_audit.add_argument("--json", action="store_true", help="Output raw JSON audit summary")
+
     args = parser.parse_args()
 
     if args.command in ("ingest", "build"):
@@ -82,6 +86,40 @@ def main() -> None:
         import uvicorn
 
         uvicorn.run("clausegraph.server:app", host=args.host, port=args.port, reload=False)
+    elif args.command == "audit":
+        from clausegraph.benchmark import run_benchmark
+
+        bench = run_benchmark(args.db)
+        scan = scan_conflicts_and_cycles(args.db)
+        if args.json:
+            print(json.dumps({"benchmark": bench, "scan": scan}, indent=2))
+            return
+
+        print(f"=== ClauseGraph Relate Audit ({args.db}) ===")
+        print(
+            f"Benchmark ({bench['total']} scenarios): "
+            f"Vector RAG {bench['vector_correct']}/{bench['total']} ({bench['vector_accuracy']}%)  |  "
+            f"Relate Graph {bench['graph_correct']}/{bench['total']} ({bench['graph_accuracy']}%)"
+        )
+        print("\nCategory               | Vector RAG       | Relate Graph")
+        print("-" * 58)
+        for cat, row in bench["by_category"].items():
+            vec_s = f"{row['vec']}/{row['total']} ({row['vec_pct']}%)"
+            gr_s = f"{row['graph']}/{row['total']} ({row['graph_pct']}%)"
+            print(f"{cat:<22} | {vec_s:<16} | {gr_s}")
+
+        counts = scan["counts"]
+        print(
+            f"\nGraph Scan ({scan['latency_ms']} ms): "
+            f"{counts['conflicts']} conflicts, {counts['cycles']} override cycle(s), {counts['loopholes']} loophole(s)"
+        )
+        for cyc in scan["cycles"]:
+            print(f"  [CYCLE] {' -> '.join(cyc['cycle_ids'])}")
+        for conf in scan["conflicts"]:
+            print(
+                f"  [CONFLICT] {conf['actor']} · {conf['action']}: "
+                f"{conf['clause_a']} ({conf['effect_a']}) vs {conf['clause_b']} ({conf['effect_b']})"
+            )
 
 
 if __name__ == "__main__":

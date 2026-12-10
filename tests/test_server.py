@@ -291,3 +291,67 @@ def test_api_benchmark() -> None:
     assert data["total"] == 24
     assert data["graph_accuracy"] == 100.0
     assert data["vector_accuracy"] < 60.0
+
+
+def test_api_session_isolation_keeps_baseline_immutable() -> None:
+    headers_a = {"X-ClauseGraph-Session": "judge_a_demo"}
+    headers_b = {"X-ClauseGraph-Session": "judge_b_demo"}
+    content = b"Contractors must retain signed NDA records before exporting analytics summaries."
+
+    try:
+        r_up = client.post(
+            "/api/upload-file",
+            headers=headers_a,
+            files={"file": ("judge_a_policy.txt", content, "text/plain")},
+            data={"include_samples": "true"},
+        )
+        assert r_up.status_code == 200
+        assert r_up.json()["stats"]["documents"] == 5
+
+        r_a = client.get("/api/graph", headers=headers_a)
+        assert r_a.status_code == 200
+        assert r_a.json()["stats"]["documents"] == 5
+
+        # Concurrent judge B and immutable baseline remain clean (4 docs / 25 clauses)
+        r_b = client.get("/api/graph", headers=headers_b)
+        assert r_b.status_code == 200
+        assert r_b.json()["stats"]["documents"] == 4
+        assert r_b.json()["stats"]["clauses"] == 25
+
+        r_base = client.get("/api/graph")
+        assert r_base.status_code == 200
+        assert r_base.json()["stats"]["documents"] == 4
+    finally:
+        r_rst = client.post("/api/reset-store", headers=headers_a)
+        assert r_rst.status_code == 200
+        assert r_rst.json()["stats"]["documents"] == 4
+        assert r_rst.json()["stats"]["clauses"] == 25
+
+
+def test_api_upload_size_and_pdf_page_limits(monkeypatch) -> None:
+    import pymupdf
+    import clausegraph.server as srv
+
+    monkeypatch.setattr(srv, "MAX_UPLOAD_BYTES", 64)
+    r_big = client.post(
+        "/api/upload-file",
+        headers={"X-ClauseGraph-Session": "limit_test_sess"},
+        files={"file": ("too_big.txt", b"X" * 128, "text/plain")},
+    )
+    assert r_big.status_code == 413
+
+    monkeypatch.undo()
+    monkeypatch.setenv("CLAUSEGRAPH_MAX_PDF_PAGES", "1")
+    doc = pymupdf.open()
+    for i in range(2):
+        page = doc.new_page()
+        page.insert_text((50, 50), f"Contractors must comply with page {i + 1} safeguards.")
+    pdf_bytes = doc.tobytes()
+
+    r_pdf = client.post(
+        "/api/upload-file",
+        headers={"X-ClauseGraph-Session": "limit_test_sess"},
+        files={"file": ("two_pages.pdf", pdf_bytes, "application/pdf")},
+    )
+    assert r_pdf.status_code == 400
+    assert "max allowed: 1 pages" in r_pdf.json()["detail"]

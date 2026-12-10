@@ -164,3 +164,15 @@ Short line.
     assert parsed.clauses[0].unless == []
     assert "DPAExecuted" in parsed.clauses[0].requires
     assert parsed.clauses[2].effect == "REQUIRE"
+
+
+def test_cli_audit_command(monkeypatch, capsys) -> None:
+    import sys
+    from clausegraph.cli import main
+
+    monkeypatch.setattr(sys, "argv", ["clausegraph", "audit"])
+    main()
+    out = capsys.readouterr().out
+    assert "Relate Graph 24/24 (100.0%)" in out
+    assert "Vector RAG 11/24 (45.8%)" in out
+    assert "Graph Scan (" in out
