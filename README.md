@@ -2,6 +2,8 @@
 
 A local-first policy and contract contradiction debugger powered by **Relate by Neo4j**—exposing multi-hop exceptions, overrides, and compliance deadlocks that flat vector RAG misses.
 
+> **Demo Video:** [Watch ClauseGraph Walkthrough (~3 min)](https://drive.google.com/file/d/15z7HWB8jYMQkHDJ3m5NwGvDaPgxi3h2M/view?usp=drivesdk)
+
 ![ClauseGraph Start & Floating Solver](docs/screenshots/clausegraph-home.png)
 ![ClauseGraph Interactive Node-Wire Canvas](docs/screenshots/clausegraph-canvas.png)
 
