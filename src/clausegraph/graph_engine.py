@@ -805,26 +805,34 @@ def export_viz_html(
       }}
     }}
 
-    function createCollisionForce(radius) {{
+    function createCollisionForce() {{
       let forceNodes = [];
       function force(alpha) {{
-        const strength = 0.7 * alpha;
-        const minDist = radius * 2;
+        const strength = 0.8 * alpha;
         for (let i = 0; i < forceNodes.length; i++) {{
           const a = forceNodes[i];
+          const rxA = a.type === "Document" ? 68 : 48;
+          const ryA = 25;
           for (let j = i + 1; j < forceNodes.length; j++) {{
             const b = forceNodes[j];
+            const rxB = b.type === "Document" ? 68 : 48;
+            const ryB = 25;
+            const minX = rxA + rxB;
+            const minY = ryA + ryB;
             let dx = (b.x || 0) - (a.x || 0);
             let dy = (b.y || 0) - (a.y || 0);
-            const dist = Math.hypot(dx, dy) || 0.01;
-            if (dist < minDist) {{
-              const push = ((minDist - dist) / dist) * strength * 0.5;
-              dx *= push;
-              dy *= push;
-              if (a.fx == null) a.vx = (a.vx || 0) - dx;
-              if (a.fy == null) a.vy = (a.vy || 0) - dy;
-              if (b.fx == null) b.vx = (b.vx || 0) + dx;
-              if (b.fy == null) b.vy = (b.vy || 0) + dy;
+            if (Math.abs(dx) < minX && Math.abs(dy) < minY) {{
+              const overlapX = (minX - Math.abs(dx)) / minX;
+              const overlapY = (minY - Math.abs(dy)) / minY;
+              if (overlapX < overlapY) {{
+                const pushX = (dx >= 0 ? 1 : -1) * (minX - Math.abs(dx)) * strength * 0.5;
+                a.vx = (a.vx || 0) - pushX;
+                b.vx = (b.vx || 0) + pushX;
+              }} else {{
+                const pushY = (dy >= 0 ? 1 : -1) * (minY - Math.abs(dy)) * strength * 0.5;
+                a.vy = (a.vy || 0) - pushY;
+                b.vy = (b.vy || 0) + pushY;
+              }}
             }}
           }}
         }}
@@ -981,10 +989,10 @@ def export_viz_html(
           }}
         }});
 
-      Graph.d3Force("charge").strength(-270);
-      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 115 : 85));
-      Graph.d3Force("collide", createCollisionForce(27));
-      Graph.d3Force("pullCenter", createPullCenterForce(0.055));
+      Graph.d3Force("charge").strength(-350);
+      Graph.d3Force("link").distance((link) => (link.type === "OVERRIDES" ? 150 : link.type === "FROM_DOC" ? 115 : 105));
+      Graph.d3Force("collide", createCollisionForce());
+      Graph.d3Force("pullCenter", createPullCenterForce(0.025));
       scheduleFit(600);
     }} else {{
       document.getElementById("inspector").textContent = "ForceGraph CDN unavailable offline — open main ClauseGraph Workspace to inspect rules.";
