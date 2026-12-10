@@ -17,6 +17,8 @@ services:
         value: deepseek-v4-flash
       - key: COVEXCODE_API_KEY
         sync: false
+      - key: COVEXCODE_API_KEY_BACKUP
+        sync: false
       - key: CLAUSEGRAPH_MAX_PDF_PAGES
         value: "50"
       - key: CLAUSEGRAPH_MAX_UPLOAD_BYTES

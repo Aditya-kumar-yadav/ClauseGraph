@@ -603,3 +603,40 @@ def test_safe_read_only_cypher_guards_and_explain_retry() -> None:
     assert len(calls) == 2
     assert len(res["rows"]) == 3
 
+
+def test_covexcode_backup_key_failover(monkeypatch) -> None:
+    from clausegraph import llm_client
+
+    monkeypatch.setenv("COVEXCODE_API_KEY", "bx-live-primary-dead")
+    monkeypatch.setenv("COVEXCODE_API_KEY_BACKUP", "bx-live-backup-alive")
+    monkeypatch.delenv("COVEXCODE_API_KEYS", raising=False)
+
+    seen_auth: list[str] = []
+
+    def _fake_post_json(url: str, headers: dict, payload: dict, timeout: float) -> dict:
+        auth = headers.get("Authorization", "")
+        seen_auth.append(auth)
+        if "bx-live-primary-dead" in auth:
+            raise RuntimeError("HTTP 429 quota exceeded")
+        return {
+            "choices": [
+                {"message": {"content": "Failover succeeded on backup key."}}
+            ]
+        }
+
+    monkeypatch.setattr(llm_client, "_post_json", _fake_post_json)
+
+    reply = llm_client.call_openai_compatible(
+        prompt="Ping",
+        api_key="bx-live-primary-dead",
+        model="deepseek-v4-flash",
+        base_url="https://llm.covexcode.com/v1",
+    )
+
+    assert reply == "Failover succeeded on backup key."
+    assert seen_auth == [
+        "Bearer bx-live-primary-dead",
+        "Bearer bx-live-backup-alive",
+    ]
+
+

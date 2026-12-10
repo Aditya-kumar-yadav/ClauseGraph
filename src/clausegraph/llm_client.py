@@ -150,6 +150,24 @@ def _post_json(url: str, headers: dict[str, str], payload: dict[str, Any], timeo
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _collect_candidate_keys(primary_key: str, chosen: str) -> list[str]:
+    """Collect deduplicated API keys including comma-separated lists and backup env vars."""
+    raw_parts = [p.strip() for p in re.split(r"[,;\s]+", primary_key or "") if p.strip()]
+    if chosen == "covexcode":
+        for env_name in ("COVEXCODE_API_KEYS", "COVEXCODE_API_KEY_BACKUP"):
+            raw_parts.extend(p.strip() for p in re.split(r"[,;\s]+", os.getenv(env_name) or "") if p.strip())
+    elif chosen == "openai":
+        for env_name in ("OPENAI_API_KEYS", "OPENAI_API_KEY_BACKUP"):
+            raw_parts.extend(p.strip() for p in re.split(r"[,;\s]+", os.getenv(env_name) or "") if p.strip())
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for k in raw_parts:
+        if k not in seen:
+            seen.add(k)
+            ordered.append(k)
+    return ordered
+
+
 def call_openai_compatible(
     prompt: str,
     api_key: str,
@@ -159,20 +177,33 @@ def call_openai_compatible(
     timeout: float = 5.0,
 ) -> str:
     endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-    body = _post_json(
-        endpoint,
-        headers={"Authorization": f"Bearer {api_key}"},
-        payload={
-            "model": model,
-            "temperature": 0.1,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": prompt},
-            ],
-        },
-        timeout=timeout,
-    )
-    return body["choices"][0]["message"]["content"]
+    keys = _collect_candidate_keys(api_key, "covexcode")
+    last_exc: Exception | None = None
+    for idx, cand_key in enumerate(keys):
+        try:
+            per_try_timeout = timeout if len(keys) == 1 else max(2.2, timeout / len(keys) + 0.8)
+            body = _post_json(
+                endpoint,
+                headers={"Authorization": f"Bearer {cand_key}"},
+                payload={
+                    "model": model,
+                    "temperature": 0.1,
+                    "messages": [
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": prompt},
+                    ],
+                },
+                timeout=per_try_timeout,
+            )
+            return body["choices"][0]["message"]["content"]
+        except Exception as exc:
+            last_exc = exc
+            if idx + 1 < len(keys):
+                continue
+            raise
+    if last_exc:
+        raise last_exc
+    raise ValueError("No API key provided.")
 
 
 def call_anthropic(prompt: str, api_key: str, model: str, timeout: float = 8.0) -> str:
@@ -443,36 +474,37 @@ def call_vision_structured(raw_bytes: bytes, file_name: str, timeout: float = 4.
     b64 = base64.b64encode(raw_bytes).decode("ascii")
 
     if chosen in ("covexcode", "openai") and key:
-        try:
-            endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
-            body = _post_json(
-                endpoint,
-                headers={"Authorization": f"Bearer {key}"},
-                payload={
-                    "model": mdl,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": [
-                                {"type": "text", "text": _VISION_STRUCTURED_PROMPT},
-                                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-                            ],
-                        }
-                    ],
-                },
-                timeout=timeout,
-            )
-            raw_reply = str(body["choices"][0]["message"]["content"] or "").strip()
-            txt, clauses = _parse_vision_payload(raw_reply)
-            if txt or clauses:
-                res = {"text": txt, "clauses": clauses, "ocr_engine": f"vision:{chosen}"}
-                _OCR_CACHE[digest] = txt
-                _OCR_STRUCTURED_CACHE[cache_key] = res
-                set_disk_cache_json("ocr", cache_key, res)
-                return {**res, "cache_hit": False}
-        except Exception:
-            pass
+        endpoint = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
+        for cand_key in _collect_candidate_keys(key, chosen):
+            try:
+                body = _post_json(
+                    endpoint,
+                    headers={"Authorization": f"Bearer {cand_key}"},
+                    payload={
+                        "model": mdl,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": [
+                                    {"type": "text", "text": _VISION_STRUCTURED_PROMPT},
+                                    {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+                                ],
+                            }
+                        ],
+                    },
+                    timeout=timeout,
+                )
+                raw_reply = str(body["choices"][0]["message"]["content"] or "").strip()
+                txt, clauses = _parse_vision_payload(raw_reply)
+                if txt or clauses:
+                    res = {"text": txt, "clauses": clauses, "ocr_engine": f"vision:{chosen}"}
+                    _OCR_CACHE[digest] = txt
+                    _OCR_STRUCTURED_CACHE[cache_key] = res
+                    set_disk_cache_json("ocr", cache_key, res)
+                    return {**res, "cache_hit": False}
+            except Exception:
+                continue
 
     gemini_key = key if chosen == "gemini" else (os.getenv("GEMINI_API_KEY") or "").strip()
     if gemini_key:
