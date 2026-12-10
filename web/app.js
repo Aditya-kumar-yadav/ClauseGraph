@@ -1582,7 +1582,7 @@ function updateSidePanels(res, cmp = null) {
       ov.reason && !/^Extracted from\s+/i.test(ov.reason.trim())
         ? `<div class="ev-body-text">${esc(ov.reason)}</div>`
         : "";
-    evHtml += `<div class="ev-card" data-clause-id="${esc(c.id)}" data-node-id="clause-${esc(c.id)}">
+    evHtml += `<div class="ev-card" data-override-from="${esc(ov.from)}">
       <div class="ev-row-top">
         <span class="ev-row-title">
           <span class="ev-idx">${idx}</span>
@@ -4009,8 +4009,14 @@ async function exportAuditReport() {
   const vizLink = document.querySelector(".cp-rail-ext");
   if (vizLink) vizLink.href = `/api/viz-html?sid=${encodeURIComponent(SESSION_ID)}`;
 
-  // Start clean with no pre-drawn graph until user takes an action!
-  clearCanvas();
+  // Support optional ?trap=trap1..trap4 deep-link, otherwise start clean!
+  const urlParams = new URLSearchParams(window.location.search);
+  const trapParam = urlParams.get("trap");
+  if (trapParam && TRAPS[trapParam]) {
+    await runTrap(trapParam);
+  } else {
+    clearCanvas();
+  }
 }
 
 bootstrap();
