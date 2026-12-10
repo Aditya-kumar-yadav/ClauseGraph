@@ -2087,6 +2087,7 @@ ALLOW Contractor ExportCustomerPII during EmergencyIncidentDeclared. OVERRIDES P
 let pendingFiles = []; // Array<{ id, file, status, pct, sub, clauseCount, cacheHit }>
 let modalTab = "file"; // "file" | "paste"
 let uploadedAsset = null; // { name, meta, objectUrl, isImage, previewText }
+let uploadedHomeData = null; // Preserves last compiled upload response for instant 1-click return via logo
 const RING_CIRC = 2 * Math.PI * 102; // 640.88
 
 function formatFileBytes(bytes) {
@@ -2804,6 +2805,31 @@ function renderUploadedDocGraph(data) {
   return true;
 }
 
+async function restoreUploadedHomeGraph() {
+  if (!uploadedHomeData) {
+    clearCanvas();
+    return;
+  }
+  closeDrawer();
+  const data = uploadedHomeData;
+  const facets = (fullGraph && fullGraph.facets) || { actors: [], actions: [] };
+  if (
+    data.focus &&
+    facets.actors.includes(data.focus.actor) &&
+    facets.actions.includes(data.focus.action)
+  ) {
+    currentState.actor = data.focus.actor;
+    currentState.action = data.focus.action;
+    currentState.conditions = new Set(data.focus.conditions || []);
+    await evaluateCurrentState();
+    if (!currentState.lastRes || !(currentState.lastRes.active_clauses || []).length) {
+      renderUploadedDocGraph(data);
+    }
+  } else {
+    renderUploadedDocGraph(data);
+  }
+}
+
 async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") {
   const modal = document.getElementById("upload-modal");
   modal.classList.add("is-loading-screen");
@@ -2846,23 +2872,8 @@ async function runUploadWithProgress(doRequestFn, fileName = "policy_pack.pdf") 
     closeDrawer();
     renderUploadedPill();
     await refreshGraphData();
-
-    const facets = (fullGraph && fullGraph.facets) || { actors: [], actions: [] };
-    if (
-      data.focus &&
-      facets.actors.includes(data.focus.actor) &&
-      facets.actions.includes(data.focus.action)
-    ) {
-      currentState.actor = data.focus.actor;
-      currentState.action = data.focus.action;
-      currentState.conditions = new Set(data.focus.conditions || []);
-      await evaluateCurrentState();
-      if (!currentState.lastRes || !(currentState.lastRes.active_clauses || []).length) {
-        renderUploadedDocGraph(data);
-      }
-    } else {
-      renderUploadedDocGraph(data);
-    }
+    uploadedHomeData = data;
+    await restoreUploadedHomeGraph();
   } catch (err) {
     clearInterval(ticker);
     modal.classList.remove("is-loading-screen");
@@ -3807,6 +3818,7 @@ async function exportAuditReport() {
     await apiFetch("/api/reset-store", { method: "POST" });
     if (uploadedAsset && uploadedAsset.objectUrl) URL.revokeObjectURL(uploadedAsset.objectUrl);
     uploadedAsset = null;
+    uploadedHomeData = null;
     renderUploadedPill();
     await refreshGraphData();
     clearCanvas();
@@ -3814,7 +3826,7 @@ async function exportAuditReport() {
 
   document.getElementById("btn-empty-demo").addEventListener("click", () => runTrap("trap1"));
   const brandHomeBtn = document.getElementById("btn-brand-home");
-  if (brandHomeBtn) brandHomeBtn.addEventListener("click", clearCanvas);
+  if (brandHomeBtn) brandHomeBtn.addEventListener("click", restoreUploadedHomeGraph);
   const floatAddBtn = document.getElementById("btn-float-add");
   if (floatAddBtn) floatAddBtn.addEventListener("click", () => setModalOpen(true, "file"));
   document.getElementById("btn-clear-canvas").addEventListener("click", clearCanvas);
