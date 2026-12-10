@@ -1693,6 +1693,33 @@ body:not(.chat-open) .solver-orb-lg {
   color: #9ca3af;
 }
 .proof-cypher-details summary:hover { color: #ffffff; }
+.proof-cypher-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+}
+.proof-cypher-hint {
+  font-size: 9.5px;
+  color: #6b7280;
+}
+.proof-cypher-copy {
+  background: #151820;
+  border: 1px solid #282c38;
+  color: #d4d4d8;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+.proof-cypher-copy:hover {
+  border-color: #ffffff;
+  color: #ffffff;
+  background: #1d212b;
+}
 .proof-cypher-details pre {
   margin: 6px 0 0;
   padding: 8px 10px;

@@ -1703,7 +1703,7 @@ function renderWelcomeChips() {
   const wrap = document.getElementById("chat-welcome-chips");
   if (!wrap) return;
   wrap.innerHTML = getSuggestedPrompts()
-    .slice(0, 3)
+    .slice(0, 4)
     .map(
       (p) => `<button class="chat-guide-btn" type="button" data-q="${esc(p.text)}">
       <small>${esc(p.kind)}</small>
@@ -1898,7 +1898,7 @@ function appendBotAnswerTurn(data) {
       : "";
   const cypherText = data.cypher || (res && res.cypher) || "";
   const cypherHtml = cypherText
-    ? `<details class="proof-cypher-details"><summary>View Relate Cypher Proof</summary><pre>${esc(cypherText)}</pre></details>`
+    ? `<details class="proof-cypher-details"><summary>View Relate Cypher Proof</summary><div class="proof-cypher-bar"><span class="proof-cypher-hint">Ready for Relate CLI / MCP</span><button class="proof-cypher-copy" type="button">Copy Cypher</button></div><pre>${esc(cypherText)}</pre></details>`
     : "";
   const suggestionsHtml = (data.suggestions || [])
     .map((s) => `<button class="qp-chip chat-suggest-btn" type="button" data-q="${esc(s)}">${esc(s)}</button>`)
@@ -1955,6 +1955,15 @@ function appendBotAnswerTurn(data) {
   botDiv.querySelectorAll(".chat-suggest-btn").forEach((b) => {
     b.addEventListener("click", () => runAskQuestion(b.dataset.q));
   });
+  const copyCypherBtn = botDiv.querySelector(".proof-cypher-copy");
+  if (copyCypherBtn && cypherText) {
+    copyCypherBtn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      if (navigator.clipboard) await navigator.clipboard.writeText(cypherText);
+      copyCypherBtn.textContent = "Copied ✓";
+      setTimeout(() => { copyCypherBtn.textContent = "Copy Cypher"; }, 1400);
+    });
+  }
   botDiv.querySelectorAll(".chat-action-chip").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const act = canvasActions[Number(btn.dataset.actIdx)];
