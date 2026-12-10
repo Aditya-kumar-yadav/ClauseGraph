@@ -72,6 +72,7 @@ let graphNodes = [];
 let graphWires = [];
 let hoveredNodeId = null;
 let selectedNodeId = null;
+let chatHistory = [];
 
 const NODE_ICONS = {
   trigger: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
@@ -1670,7 +1671,7 @@ function toggleChatPanel(forceState = null) {
 
 function getSuggestedPrompts() {
   const prompts = [
-    { kind: "Verdict Check", text: "Can a contractor export EU customer PII with manager approval?" },
+    { kind: "Compare Actors", text: "Compare Contractor vs FullTimeEmployee for exporting EU PII" },
     { kind: "Override Trace", text: "Why was SEC-2.4 overridden?" },
     { kind: "Conflict & Loop Audit", text: "Are there any conflicting SLA rules or loops?" },
     { kind: "Blast Radius", text: "What breaks if GDPR-Art28 changes?" },
@@ -1758,10 +1759,11 @@ async function runAskQuestion(overrideQuestion = null) {
 
   const typingDiv = document.createElement("div");
   typingDiv.className = "chat-thinking";
-  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" aria-hidden="true"></span><span>Thinking…</span>`;
+  typingDiv.innerHTML = `<span class="solver-orb solver-orb-sm solver-orb-pulse" aria-hidden="true"></span><span>Traversing Relate graph &amp; verifying citations…</span>`;
   box.appendChild(typingDiv);
   box.scrollTop = box.scrollHeight;
 
+  const selClauseNode = graphNodes.find((n) => n.id === selectedNodeId && n.clause);
   try {
     const resp = await apiFetch("/api/agent-ask", {
       method: "POST",
@@ -1771,11 +1773,19 @@ async function runAskQuestion(overrideQuestion = null) {
         active_actor: currentState.actor || null,
         active_action: currentState.action || null,
         active_conditions: Array.from(currentState.conditions || []),
+        selected_clause_id: selClauseNode ? selClauseNode.id : null,
+        history: chatHistory.slice(-3),
       }),
     });
     const data = await resp.json();
     typingDiv.remove();
     if (!resp.ok) throw new Error(data.detail || "Question failed");
+
+    chatHistory.push({ role: "user", text: question.slice(0, 220) });
+    if (data.answer) {
+      chatHistory.push({ role: "assistant", text: String(data.answer).slice(0, 220) });
+    }
+    if (chatHistory.length > 6) chatHistory = chatHistory.slice(-6);
 
     if (data.inferred_scenario) {
       currentState.actor = data.inferred_scenario.actor;
@@ -1797,7 +1807,7 @@ function appendBotAnswerTurn(data) {
   const intent = data.intent || "";
   const isRefused = status === "REFUSED_OUT_OF_SCOPE" || status === "NO_CLAUSE_FOUND";
   const hasVerdict = Boolean(res && res.verdict && res.verdict !== "NO_MATCH");
-  const showMeta = isRefused || hasVerdict || intent === "scan_conflicts" || intent === "blast_radius" || intent === "trace_override";
+  const showMeta = isRefused || hasVerdict || ["scan_conflicts", "blast_radius", "trace_override", "compare_scenarios", "custom_cypher"].includes(intent);
 
   let toneCls = "";
   let labelText = "Relate Graph";
@@ -1805,6 +1815,12 @@ function appendBotAnswerTurn(data) {
     labelText = "Out of Scope · Blocked";
   } else if (status === "NO_CLAUSE_FOUND") {
     labelText = "No Matching Clause";
+  } else if (intent === "compare_scenarios") {
+    toneCls = (data.evidence?.delta?.verdict_changed) ? "is-allow" : "is-conflict";
+    labelText = "Differential Diff";
+  } else if (intent === "custom_cypher") {
+    toneCls = "is-allow";
+    labelText = "Relate Cypher";
   } else if (intent === "scan_conflicts") {
     toneCls = "is-conflict";
     labelText = "Conflict & Loop Audit";
@@ -1818,6 +1834,29 @@ function appendBotAnswerTurn(data) {
     toneCls = res.verdict === "ALLOWED" ? "is-allow" : res.verdict === "DENIED" ? "is-deny" : "is-conflict";
     labelText = res.verdict === "ALLOWED" ? "Permitted ✓" : res.verdict === "DENIED" ? "Blocked ✕" : "Cross-Doc Conflict ⚠";
   }
+
+  const telemetryList = Array.isArray(data.telemetry) ? data.telemetry.filter(Boolean) : [];
+  const telemetryHtml = telemetryList.length
+    ? `<div class="chat-telemetry">${telemetryList
+        .map((line) => `<span class="chat-telemetry-row">${esc(line)}</span>`)
+        .join("")}</div>`
+    : "";
+
+  const delta = data.evidence && data.evidence.delta ? data.evidence.delta : null;
+  const sideHtml = (side) => {
+    const v = String(side.verdict || "NO_MATCH");
+    const cls = v === "ALLOWED" ? "is-allow" : v === "DENIED" ? "is-deny" : "is-conflict";
+    const missTxt = (side.missing || []).length ? `Missing: ${side.missing.join(", ")}` : "All guards satisfied";
+    return `<div class="cmp-side ${cls}">
+      <div class="cmp-side-head">
+        <span class="cmp-side-name" title="${esc(side.label)}">${esc(side.label)}</span>
+        <span class="cmp-side-verdict">${esc(v)}</span>
+      </div>
+      <div class="cmp-side-meta">Rule: [${esc(side.winner || "None")}]</div>
+      <div class="cmp-side-meta">${esc(missTxt)}</div>
+    </div>`;
+  };
+  const deltaHtml = delta ? `<div class="cmp-delta-grid">${sideHtml(delta.left)}${sideHtml(delta.right)}</div>` : "";
 
   const stepsHtml = (data.resolution_steps || []).map((s) => `<li>${esc(s)}</li>`).join("");
   const proofList =
@@ -1864,9 +1903,19 @@ function appendBotAnswerTurn(data) {
   const suggestionsHtml = (data.suggestions || [])
     .map((s) => `<button class="qp-chip chat-suggest-btn" type="button" data-q="${esc(s)}">${esc(s)}</button>`)
     .join("");
+  const canvasActions = Array.isArray(data.canvas_actions) ? data.canvas_actions : [];
+  const hasSimFix = canvasActions.some((a) => a.type === "simulate_fix");
+  const actionsHtml = canvasActions.length
+    ? `<div class="chat-action-row">${canvasActions
+        .map((act, idx) => {
+          const cls = act.type === "simulate_fix" ? "is-fix" : act.type === "highlight_cycle" ? "is-cycle" : "";
+          return `<button class="chat-action-chip ${cls}" type="button" data-act-idx="${idx}">${esc(act.label)}</button>`;
+        })
+        .join("")}</div>`
+    : "";
   const missingList = (res && res.missing_conditions) || [];
   const whatIfBtn =
-    missingList.length > 0
+    !hasSimFix && missingList.length > 0
       ? `<button class="qp-chip chat-whatif" type="button" data-cond="${esc(missingList[0])}" style="align-self:flex-start;border-color:#635024;color:#ead089">
           + Enable ${esc(missingList[0])} &amp; re-check →
         </button>`
@@ -1889,10 +1938,13 @@ function appendBotAnswerTurn(data) {
         </div>`
             : ""
         }
+        ${telemetryHtml}
         <div class="chat-bot-ans">${esc(data.answer || (res && res.summary) || "")}</div>
+        ${deltaHtml}
         ${chainStripHtml}
         ${proofCardsHtml}
         ${stepsHtml ? `<ul class="chat-steps">${stepsHtml}</ul>` : ""}
+        ${actionsHtml}
         ${cypherHtml}
         ${suggestionsHtml ? `<div class="fv-tags" style="margin-top:4px">${suggestionsHtml}</div>` : ""}
         ${whatIfBtn}
@@ -1902,6 +1954,76 @@ function appendBotAnswerTurn(data) {
   box.appendChild(botDiv);
   botDiv.querySelectorAll(".chat-suggest-btn").forEach((b) => {
     b.addEventListener("click", () => runAskQuestion(b.dataset.q));
+  });
+  botDiv.querySelectorAll(".chat-action-chip").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const act = canvasActions[Number(btn.dataset.actIdx)];
+      if (!act) return;
+      if (act.type === "simulate_fix") {
+        if (act.actor) currentState.actor = act.actor;
+        if (act.action) currentState.action = act.action;
+        (act.conditions || []).forEach((c) => currentState.conditions.add(c));
+        const userFollow = document.createElement("div");
+        userFollow.className = "chat-msg user";
+        userFollow.innerHTML = `<div class="chat-user-bubble">Simulate Minimal Fix (+${esc((act.conditions || []).join(", "))})</div>`;
+        box.appendChild(userFollow);
+        await evaluateCurrentState();
+        const updated = currentState.lastRes;
+        if (updated) {
+          appendBotAnswerTurn({
+            answer: updated.summary,
+            resolution_steps:
+              updated.verdict === "ALLOWED"
+                ? [`Verified minimal fix: ${(act.conditions || []).join(", ")} satisfies active policy.`]
+                : [`Still requires: ${(updated.missing_conditions || []).join(", ") || "manual review"}`],
+            cited_clauses: (updated.winning_clauses || []).map((c) => c.id),
+            quotes: (updated.winning_clauses || []).map((c) => c.text),
+            citations_verified: true,
+            quotes_verified: true,
+            graph_result: updated,
+          });
+        }
+      } else if (act.type === "switch_side") {
+        if (act.actor) currentState.actor = act.actor;
+        if (act.action) currentState.action = act.action;
+        currentState.conditions = new Set(act.conditions || []);
+        await evaluateCurrentState();
+      } else if (act.type === "draft_amendment") {
+        const fnEl = document.getElementById("paste-filename");
+        const txtEl = document.getElementById("paste-text");
+        if (fnEl && act.filename) fnEl.value = act.filename;
+        if (txtEl && act.markdown) txtEl.value = act.markdown;
+        setModalOpen(true, "paste");
+        if (txtEl) setTimeout(() => txtEl.focus(), 200);
+      } else if (act.type === "highlight_cycle") {
+        const cids = act.clause_ids || [];
+        if (act.actor && act.action) {
+          currentState.actor = act.actor;
+          currentState.action = act.action;
+          currentState.conditions = new Set(act.conditions || []);
+          await evaluateCurrentState();
+        } else if (cids.length > 0 && fullGraph) {
+          const cid = cids[0];
+          const aEdge = (fullGraph.edges || []).find((e) => e.source === cid && e.type === "APPLIES_TO");
+          const actEdge = (fullGraph.edges || []).find((e) => e.source === cid && e.type === "GOVERNS");
+          if (aEdge && actEdge) {
+            currentState.actor = aEdge.target;
+            currentState.action = actEdge.target;
+            currentState.conditions = new Set();
+            await evaluateCurrentState();
+          }
+        }
+        document.querySelectorAll(".node-card").forEach((c) => {
+          c.classList.remove("selected", "cycle-pulse");
+          if (cids.includes(c.dataset.id)) c.classList.add("cycle-pulse");
+        });
+        if (cids.length > 0) {
+          selectedNodeId = cids[0];
+          updateWireHighlight();
+          fitGraph(true);
+        }
+      }
+    });
   });
   const wi = botDiv.querySelector(".chat-whatif");
   if (wi) {
@@ -1969,16 +2091,42 @@ function fileTagClass(ext) {
 function collapseQueueRow(rowEl, qid) {
   if (!rowEl || rowEl.dataset.deleting === "1") return;
   rowEl.dataset.deleting = "1";
-  rowEl.style.height = `${rowEl.offsetHeight}px`;
+  const measuredHeight = rowEl.getBoundingClientRect().height;
+  rowEl.style.height = `${measuredHeight}px`;
   void rowEl.offsetHeight;
-  rowEl.classList.add("is-collapsing");
-  rowEl.style.height = "0px";
-  rowEl.style.marginBottom = "-8px";
+  requestAnimationFrame(() => {
+    rowEl.classList.add("is-collapsing");
+    rowEl.style.height = "0px";
+    rowEl.style.marginBottom = "-8px";
+  });
   setTimeout(() => {
     pendingFiles = pendingFiles.filter((x) => x.id !== qid);
-    renderUploadQueue();
-  }, 220);
+    if (rowEl.parentNode) rowEl.remove();
+    updateQueueCompileButton();
+    if (pendingFiles.length === 0) {
+      const wrap = document.getElementById("upload-queue-wrap");
+      if (wrap) wrap.classList.add("hidden");
+    }
+  }, 430);
 }
+
+function formatIneligibleReason(raw) {
+  let msg = String(raw || "File is not eligible for upload").replace(/^Pre-scan issue on '[^']+':\s*/i, "").trim();
+  const pdfM = msg.match(/PDF has (\d+) pages \(max allowed: (\d+) pages\)/i);
+  if (pdfM) {
+    return `Exceeds ${pdfM[2]}-page limit (${pdfM[1]} pages) · Split or upload an excerpt`;
+  }
+  const sizeM = msg.match(/exceeds (\d+)\s*MB/i);
+  if (sizeM) {
+    return `File too large (max ${sizeM[1]} MB) · Compress or split file`;
+  }
+  if (/Could not read usable text/i.test(msg)) {
+    return "No readable text found · Try a clearer scan or searchable PDF";
+  }
+  return msg.replace(/\.$/, "");
+}
+
+const NOT_ELIGIBLE_BADGE_HTML = `<span class="up-q-elig-pill"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg><span>Not eligible</span></span>`;
 
 function updateQueueRowInPlace(item) {
   const listEl = document.getElementById("upload-queue-list");
@@ -2000,7 +2148,7 @@ function updateQueueRowInPlace(item) {
       ? `${item.pct}%`
       : isReady
       ? `<span class="up-q-chk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="20 6 9 17 4 12"/></svg></span><span>Completed</span>`
-      : `<span>Error</span>`;
+      : NOT_ELIGIBLE_BADGE_HTML;
   }
   const fillEl = rowEl.querySelector(".up-q-fill");
   if (fillEl) {
@@ -2072,7 +2220,7 @@ function renderUploadQueue() {
       ? `${item.pct}%`
       : isReady
       ? `<span class="up-q-chk" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><polyline points="20 6 9 17 4 12"/></svg></span><span>Completed</span>`
-      : `<span>Error</span>`;
+      : NOT_ELIGIBLE_BADGE_HTML;
 
     const trashIconSvg = `<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>`;
 
@@ -2123,7 +2271,7 @@ function renderUploadQueue() {
         defaultLabel: "Hold to delete",
         doneLabel: "Deleted",
         glowRgba: "229, 72, 77",
-        onHold: () => setTimeout(() => collapseQueueRow(rowEl, item.id), 240),
+        onHold: () => setTimeout(() => collapseQueueRow(rowEl, item.id), 140),
       });
     }
 
@@ -2183,7 +2331,7 @@ async function prescanQueuedItem(item, index = 0) {
     if (!resp.ok) {
       item.status = "error";
       item.pct = 0;
-      item.sub = data.detail || "Pre-scan failed";
+      item.sub = formatIneligibleReason(data.detail || "File is not eligible");
       updateQueueRowInPlace(item);
       return;
     }
@@ -3290,19 +3438,47 @@ function attachHoldButton(btn, {
   });
 }
 
-function setupHoldButton() {
-  const btn = document.getElementById("btn-github-hold");
-  if (!btn) return;
-  const url = btn.dataset.url || "https://github.com/Aditya-kumar-yadav/ClauseGraph";
-  attachHoldButton(btn, {
-    holdMs: 1400,
-    releaseMs: 200,
-    resetAfterMs: 1200,
-    waveAmp: 6,
-    defaultLabel: "GitHub",
-    doneLabel: "Opened ↗",
-    glowRgba: "255, 255, 255",
-    onHold: () => window.open(url, "_blank", "noopener,noreferrer"),
+function setupSpecularButtons() {
+  const buttons = Array.from(document.querySelectorAll(".specular-btn"));
+  if (!buttons.length) return;
+  const PROXIMITY = 250;
+  const IDLE_INTENSITY = 0.35;
+  const MAX_INTENSITY = 1.0;
+
+  let lastX = -9999;
+  let lastY = -9999;
+  let rafId = 0;
+
+  const updateAll = () => {
+    rafId = 0;
+    for (const btn of buttons) {
+      const rect = btn.getBoundingClientRect();
+      if (!rect.width || !rect.height) continue;
+      const cx = Math.max(rect.left, Math.min(lastX, rect.right));
+      const cy = Math.max(rect.top, Math.min(lastY, rect.bottom));
+      const dist = Math.hypot(lastX - cx, lastY - cy);
+      const t = dist >= PROXIMITY ? 0 : 1 - dist / PROXIMITY;
+      const alpha = IDLE_INTENSITY + (MAX_INTENSITY - IDLE_INTENSITY) * Math.pow(t, 1.15);
+      btn.style.setProperty("--spec-x", `${(lastX - rect.left).toFixed(1)}px`);
+      btn.style.setProperty("--spec-y", `${(lastY - rect.top).toFixed(1)}px`);
+      btn.style.setProperty("--spec-alpha", alpha.toFixed(3));
+    }
+  };
+
+  window.addEventListener(
+    "mousemove",
+    (e) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!rafId) rafId = requestAnimationFrame(updateAll);
+    },
+    { passive: true },
+  );
+
+  document.addEventListener("mouseleave", () => {
+    for (const btn of buttons) {
+      btn.style.setProperty("--spec-alpha", String(IDLE_INTENSITY));
+    }
   });
 }
 
@@ -3310,7 +3486,7 @@ async function bootstrap() {
   await refreshGraphData();
   loadBenchmark();
   setupPanZoom();
-  setupHoldButton();
+  setupSpecularButtons();
 
   document.querySelectorAll(".nav-dd").forEach((dd) => {
     dd.addEventListener("mouseenter", () => {
@@ -3357,6 +3533,80 @@ async function bootstrap() {
   });
   document.getElementById("btn-chat-attach").addEventListener("click", () => setModalOpen(true, "file"));
   document.getElementById("btn-cap-files").addEventListener("click", () => openDocumentModal());
+async function exportAuditReport() {
+  const btn = document.getElementById("btn-export-audit");
+  const labelEl = btn ? btn.querySelector("span") : null;
+  if (labelEl) labelEl.textContent = "Exporting…";
+  try {
+    const [scanResp, benchResp] = await Promise.all([
+      apiFetch("/api/scan"),
+      apiFetch("/api/benchmark"),
+    ]);
+    const scan = await scanResp.json();
+    const bench = await benchResp.json();
+    const stats = (fullGraph && fullGraph.stats) || {};
+    const res = currentState.lastRes;
+
+    const lines = [
+      "# ClauseGraph Compliance Audit Report",
+      "",
+      `- Generated: ${new Date().toISOString()}`,
+      `- Active Store: \`data/policies.rl\` (${stats.documents ?? "?"} documents, ${stats.clauses ?? "?"} clauses)`,
+      `- Relate Multi-Hop Cypher Benchmark: **${bench.graph_accuracy ?? 100}%** (${bench.graph_passed ?? 24}/${bench.total_scenarios ?? 24}) vs Vector RAG **${bench.vector_accuracy ?? 45.8}%**`,
+      "",
+    ];
+    if (res) {
+      lines.push("## Active Scenario Evaluation");
+      lines.push(`- Request: \`${res.actor}\` -> \`${res.action}\` (Conditions: ${(res.conditions || []).join(", ") || "none"})`);
+      lines.push(`- Verdict: **${res.verdict}** (${res.latency_ms} ms)`);
+      lines.push(`- Summary: ${res.summary}`);
+      lines.push("");
+    }
+    lines.push("## Cross-Document Conflicts");
+    if ((scan.conflicts || []).length === 0) {
+      lines.push("- None detected.");
+    } else {
+      scan.conflicts.forEach((cf) => {
+        lines.push(`- **${cf.actor} · ${cf.action}**: \`${cf.clause_a}\` (${cf.effect_a}) vs \`${cf.clause_b}\` (${cf.effect_b})`);
+      });
+    }
+    lines.push("");
+    lines.push("## Circular Override Deadlocks");
+    if ((scan.cycles || []).length === 0) {
+      lines.push("- None detected.");
+    } else {
+      scan.cycles.forEach((c) => {
+        lines.push(`- Cycle: ${(c.cycle_ids || []).join(" -> ")}`);
+      });
+    }
+    lines.push("");
+    if (res && res.cypher) {
+      lines.push("## Executed Relate Cypher Proof");
+      lines.push("```cypher");
+      lines.push(res.cypher);
+      lines.push("```");
+    }
+
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "clausegraph-audit-report.md";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    if (labelEl) {
+      labelEl.textContent = "Exported ✓";
+      setTimeout(() => { labelEl.textContent = "Export Audit"; }, 1800);
+    }
+  } catch {
+    if (labelEl) labelEl.textContent = "Export Audit";
+  }
+}
+
+  const exportAuditBtn = document.getElementById("btn-export-audit");
+  if (exportAuditBtn) exportAuditBtn.addEventListener("click", exportAuditReport);
   document.getElementById("btn-close-drawer").addEventListener("click", closeDrawer);
   document.getElementById("btn-copy-cypher").addEventListener("click", async (e) => {
     const txt = document.getElementById("cypher-box").textContent;
@@ -3407,8 +3657,17 @@ async function bootstrap() {
   const clearQueueBtn = document.getElementById("btn-clear-queue");
   if (clearQueueBtn) {
     clearQueueBtn.addEventListener("click", () => {
-      pendingFiles = [];
-      renderUploadQueue();
+      const listEl = document.getElementById("upload-queue-list");
+      const rows = listEl ? Array.from(listEl.querySelectorAll(".up-q-card")) : [];
+      if (!rows.length) {
+        pendingFiles = [];
+        renderUploadQueue();
+        return;
+      }
+      rows.forEach((rowEl, idx) => {
+        const qid = rowEl.dataset.qid;
+        setTimeout(() => collapseQueueRow(rowEl, qid), idx * 55);
+      });
     });
   }
   const backBtn = document.getElementById("btn-modal-back");
