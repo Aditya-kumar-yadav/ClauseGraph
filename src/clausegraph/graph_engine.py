@@ -942,6 +942,8 @@ def export_viz_html(
           return highlightLinks.has(link) ? "rgba(248, 250, 252, 0.72)" : "rgba(148, 163, 184, 0.16)";
         }})
         .linkWidth((link) => (highlightLinks.has(link) ? 2.3 : (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH") ? 1.8 : 0.8))
+        .linkDirectionalArrowLength((link) => (highlightLinks.has(link) || link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" ? 5.2 : 3.2))
+        .linkDirectionalArrowRelPos(0.86)
         .linkDirectionalParticles((link) => (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH" || highlightLinks.has(link) ? 3 : 0))
         .linkDirectionalParticleSpeed(0.006)
         .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 2.8 : 2.3))
