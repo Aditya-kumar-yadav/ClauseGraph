@@ -766,6 +766,7 @@ def export_viz_html(
 
     const wrap = document.getElementById("graph-wrap");
     let hoverNode = null;
+    let hoverLink = null;
     let selectedNode = null;
     const neighbors = new Set();
     const highlightLinks = new Set();
@@ -886,18 +887,22 @@ def export_viz_html(
           const dotRadius = node.type === "Document" ? 8 : isHub ? 6.5 : 5.5;
 
           ctx.save();
-          ctx.globalAlpha = isDimmed ? 0.14 : 1;
+          ctx.globalAlpha = isDimmed ? 0.16 : 1;
 
-          // Crisp glowing orb core
+          // Sharp, zero-blur node core
           ctx.beginPath();
           ctx.arc(node.x, node.y, dotRadius, 0, 2 * Math.PI);
           ctx.fillStyle = color;
-          ctx.shadowColor = color;
-          ctx.shadowBlur = isFocused ? 22 : (node.isHighSignal ? 12 : 7);
           ctx.fill();
-          ctx.shadowBlur = 0;
+          if (isFocused) {{
+            ctx.beginPath();
+            ctx.arc(node.x, node.y, dotRadius + 2.5, 0, 2 * Math.PI);
+            ctx.strokeStyle = "#ffffff";
+            ctx.lineWidth = 1.4 / Math.max(0.65, globalScale);
+            ctx.stroke();
+          }}
 
-          // Compact, high-contrast pill label
+          // Sharp, high-contrast pill label
           const rawLabel = node.type === "Document" ? (node.file_name || node.id) : node.id;
           const label = rawLabel.length > 20 ? rawLabel.slice(0, 18) + "…" : rawLabel;
           const scaleNorm = Math.max(0.6, Math.sqrt(globalScale));
@@ -909,11 +914,11 @@ def export_viz_html(
           const padY = 2.6 / scaleNorm;
           const boxW = textWidth + padX * 2;
           const boxH = fontSize + padY * 2;
-          const boxY = node.y + dotRadius + 4 / scaleNorm;
+          const boxY = node.y + dotRadius + 4.5 / scaleNorm;
 
-          ctx.fillStyle = isFocused ? "rgba(24, 26, 36, 0.98)" : "rgba(10, 12, 16, 0.93)";
+          ctx.fillStyle = isFocused ? "#161820" : "#0b0c10";
           ctx.strokeStyle = isFocused ? "#ffffff" : color;
-          ctx.lineWidth = (isFocused ? 1.6 : 1.0) / Math.max(0.65, globalScale);
+          ctx.lineWidth = (isFocused ? 1.8 : 1.2) / Math.max(0.65, globalScale);
           drawRoundRect(ctx, node.x - boxW / 2, boxY, boxW, boxH, 4.5 / scaleNorm);
           ctx.fill();
           ctx.stroke();
@@ -946,26 +951,30 @@ def export_viz_html(
         .linkDirectionalParticleSpeed((link) => (highlightLinks.has(link) ? 0.0085 : 0.006))
         .linkDirectionalParticleWidth((link) => (highlightLinks.has(link) ? 3.2 : 2.3))
         .linkDirectionalParticleColor((link) => (link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#f8fafc"))
-        .linkCanvasObjectMode((link) => (highlightLinks.has(link) ? "after" : undefined))
+        .linkCanvasObjectMode((link) => (hoverLink === link || (highlightLinks.has(link) && (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH")) ? "after" : undefined))
         .linkCanvasObject((link, ctx, globalScale) => {{
-          if (!highlightLinks.has(link)) return;
+          if (hoverLink !== link && !(highlightLinks.has(link) && (link.type === "OVERRIDES" || link.type === "CONFLICTS_WITH"))) return;
           const s = link.source;
           const t = link.target;
           if (!s || !t || s.x == null || t.x == null) return;
           const mx = (s.x + t.x) / 2;
           const my = (s.y + t.y) / 2;
-          const fontSize = Math.max(4, Math.min(9.5, 9 / Math.sqrt(globalScale)));
+          const fontSize = Math.max(5, Math.min(10, 9.5 / Math.sqrt(globalScale)));
           ctx.save();
           ctx.font = "600 " + fontSize + "px 'Geist Mono', monospace";
           const edgeLbl = link.type + " ›";
           const tw = ctx.measureText(edgeLbl).width;
-          ctx.fillStyle = "rgba(8, 9, 12, 0.88)";
-          ctx.fillRect(mx - tw / 2 - 3, my - fontSize / 2 - 1.5, tw + 6, fontSize + 3);
-          ctx.fillStyle = link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#e4e4e7";
+          ctx.fillStyle = "#08090c";
+          ctx.fillRect(mx - tw / 2 - 4, my - fontSize / 2 - 2, tw + 8, fontSize + 4);
+          ctx.fillStyle = link.type === "OVERRIDES" ? "#fbbf24" : link.type === "CONFLICTS_WITH" ? "#f87171" : "#ffffff";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(edgeLbl, mx, my);
           ctx.restore();
+        }})
+        .onLinkHover((link) => {{
+          hoverLink = link || null;
+          wrap.style.cursor = link ? "pointer" : (hoverNode ? "pointer" : "grab");
         }})
         .onNodeHover((node) => {{
           if (!selectedNode) refreshHighlights(node);
