@@ -165,7 +165,8 @@ Ready-to-copy MCP configuration ([`mcp/mcp_config.example.json`](mcp/mcp_config.
 
 ClauseGraph runs all core graph queries, conflict audits, vector comparisons, PDF/image ingestion (via PyMuPDF + RapidOCR), and UI views **with zero API keys**. To enable LLM-assisted clause extraction and natural-language synthesis in **ClauseGraph Solver**:
 
-1. Copy `.env.example` to `.env` (or configure environment variables on your deployment host) and set one provider key:
+1. **In the Web UI (Fastest):** Click the **Key icon** in the **ClauseGraph Solver** header and paste any single key (`AIza…` for Gemini, `bx-…` for DeepSeek/Covexcode, `sk-…` for OpenAI, or `sk-ant-…` for Anthropic)—the provider is auto-detected and sent per-request.
+2. **Or via `.env`:** Copy `.env.example` to `.env` (or configure environment variables) and set one provider key (if DeepSeek/Covexcode fails, ClauseGraph automatically falls back to `GEMINI_API_KEY` if set):
 
 | Provider | Env Variable | Default Model |
 | :--- | :--- | :--- |
