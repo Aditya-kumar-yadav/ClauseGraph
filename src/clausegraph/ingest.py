@@ -9,11 +9,18 @@ from pathlib import Path
 from typing import Iterable
 
 from clausegraph.db import DEFAULT_DB_PATH, open_writable_db
-from clausegraph.llm_client import call_chat_completion, call_vision_transcription, extract_json_block, resolve_llm_config
+from clausegraph.llm_client import (
+    call_chat_completion,
+    call_vision_structured,
+    call_vision_transcription,
+    extract_json_block,
+    resolve_llm_config,
+)
 
 DEFAULT_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "sample_packs"
 CUSTOM_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "custom_packs"
 EMBEDDING_MODEL_NAME = "BAAI/bge-small-en-v1.5"
+MAX_PDF_PAGES = 25
 
 _DOC_HEADER_RE = re.compile(r"^#\s+(.+?)\s*$")
 _META_LINE_RE = re.compile(r"^-\s+\*\*(.+?):\*\*\s+(.+?)\s*$")
@@ -231,13 +238,52 @@ def parse_policy_json(raw_text: str, file_name: str = "custom.json") -> Document
     )
 
 
-def _extract_pdf_pages(raw_bytes: bytes) -> list[tuple[int, str]]:
-    """Extract text per page from a PDF byte payload."""
+def _extract_pdf_pages(
+    raw_bytes: bytes,
+    file_name: str = "uploaded.pdf",
+    max_pages: int | None = None,
+) -> list[tuple[int, str]]:
+    """Extract layout-ordered text blocks per PDF page via PyMuPDF, with OCR fallback on scanned pages."""
+    import os
+
+    page_limit = max_pages if max_pages is not None else int(os.getenv("CLAUSEGRAPH_MAX_PDF_PAGES", str(MAX_PDF_PAGES)))
+    try:
+        import pymupdf
+
+        pages: list[tuple[int, str]] = []
+        with pymupdf.open(stream=raw_bytes, filetype="pdf") as doc:
+            if page_limit > 0 and len(doc) > page_limit:
+                raise ValueError(f"PDF has {len(doc)} pages (max allowed: {page_limit} pages).")
+            for idx, page in enumerate(doc, start=1):
+                blocks = [
+                    b for b in page.get_text("blocks")
+                    if len(b) >= 7 and b[6] == 0 and str(b[4] or "").strip()
+                ]
+                blocks.sort(key=lambda b: (round(float(b[1]) / 12.0), float(b[0])))
+                txt = "\n\n".join(" ".join(str(b[4]).splitlines()).strip() for b in blocks if str(b[4]).strip())
+                if len(txt.strip()) < 25:
+                    # Scanned image-only PDF page: render at 2x DPI and run OCR pipeline
+                    try:
+                        pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
+                        txt = call_vision_transcription(pix.tobytes("png"), f"{Path(file_name).stem}_p{idx}.png")
+                    except Exception:
+                        txt = txt.strip()
+                if txt and txt.strip():
+                    pages.append((idx, txt.strip()))
+        if pages:
+            return pages
+    except ValueError:
+        raise
+    except Exception:
+        pass
+
     import io
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(raw_bytes))
-    pages: list[tuple[int, str]] = []
+    if page_limit > 0 and len(reader.pages) > page_limit:
+        raise ValueError(f"PDF has {len(reader.pages)} pages (max allowed: {page_limit} pages).")
+    pages = []
     for idx, page in enumerate(reader.pages, start=1):
         txt = (page.extract_text() or "").strip()
         if txt:
@@ -333,6 +379,96 @@ def _extract_structured_code_blocks(cleaned_text: str) -> list[tuple[str, str]]:
     return entries
 
 
+_ALL_CAPS_HEADING_RE = re.compile(r"^[A-Z0-9][A-Z0-9\s,&/\-.:()§]{2,72}$")
+_NUMBERED_HEADING_RE = re.compile(r"^(?:Section|Article|Part|§)?\s*\d+(?:\.\d+)*[:.\s]+[A-Z][A-Za-z0-9\s,&/\-()]{2,60}$")
+_STOP_ENTITY_WORDS = {
+    "the", "a", "an", "any", "all", "such", "each", "every", "this", "that", "other",
+    "to", "of", "for", "with", "without", "or", "and", "in", "on", "by", "from", "into",
+}
+_MODAL_ACTOR_ACTION_RE = re.compile(
+    r"(?:^|[.;:\n]\s*)(?:(?:upon|during|before|after)\s+[^,]{3,40},\s*)?"
+    r"((?:the\s+)?[A-Za-z][A-Za-z0-9_-]{1,30}(?:\s+[A-Za-z0-9_-]{2,24}){0,3})\s+"
+    r"(?:shall\s+not|shall|must\s+not|must|may\s+not|may|should\s+not|should|"
+    r"agrees?\s+(?:not\s+)?to|is\s+prohibited\s+from|are\s+prohibited\s+from|will\s+not)\s+"
+    r"([a-zA-Z][a-zA-Z0-9_-]{2,20}(?:\s+[a-zA-Z0-9_-]{2,24}){1,4})",
+    re.IGNORECASE,
+)
+
+
+def _to_pascal_identifier(phrase: str, max_words: int = 3) -> str:
+    words = [re.sub(r"[^A-Za-z0-9]", "", w) for w in phrase.split()]
+    kept = [w for w in words if w and w.lower() not in _STOP_ENTITY_WORDS][:max_words]
+    if not kept:
+        return ""
+    return "".join(w[0].upper() + w[1:] for w in kept)
+
+
+def _infer_modal_actor_action(text: str) -> tuple[str | None, str | None]:
+    """Infer domain-specific (Actor, Action) from deontic modal phrasing instead of generic defaults."""
+    m = _MODAL_ACTOR_ACTION_RE.search(text)
+    if not m:
+        return None, None
+    raw_actor, raw_action = m.group(1).strip(), m.group(2).strip()
+    raw_action = re.split(r"\b(?:unless|except|without|within|before|after|under|subject|provided)\b", raw_action, maxsplit=1, flags=re.IGNORECASE)[0].strip()
+    actor = _to_pascal_identifier(raw_actor, max_words=3)
+    action = _to_pascal_identifier(raw_action, max_words=3)
+    if len(actor) < 3 or len(action) < 4:
+        return None, None
+    return actor, action
+
+
+def _is_section_heading(line: str) -> bool:
+    s = line.strip()
+    if not s or len(s) > 85:
+        return False
+    if re.match(r"^#{1,4}\s+\S+", s):
+        return True
+    if _MODAL_VERB_RE.search(s) or _STRUCTURED_DIRECTIVE_RE.search(s) or _CODE_BULLET_RE.match(s):
+        return False
+    if s.endswith((".", ";")) and not _ALL_CAPS_HEADING_RE.match(s):
+        return False
+    alpha_chars = [ch for ch in s if ch.isalpha()]
+    if len(alpha_chars) >= 3 and _ALL_CAPS_HEADING_RE.match(s) and sum(ch.isupper() for ch in alpha_chars) / len(alpha_chars) >= 0.85:
+        return True
+    if _NUMBERED_HEADING_RE.match(s):
+        return True
+    return False
+
+
+def _segment_sections_and_paragraphs(cleaned_text: str, default_section: str = "Imported Text") -> list[tuple[str, str, int, int]]:
+    """Group consecutive non-heading lines under active section headings with exact 1-based line ranges."""
+    raw_lines = cleaned_text.splitlines()
+    active_section = default_section
+    segments: list[tuple[str, str, int, int]] = []
+    buf: list[str] = []
+    buf_start: int | None = None
+    buf_end: int | None = None
+
+    def flush() -> None:
+        nonlocal buf, buf_start, buf_end
+        if buf and buf_start is not None and buf_end is not None:
+            segments.append((active_section, " ".join(buf).strip(), buf_start, buf_end))
+        buf = []
+        buf_start = None
+        buf_end = None
+
+    for line_no, raw_ln in enumerate(raw_lines, start=1):
+        s = raw_ln.strip()
+        if not s:
+            flush()
+            continue
+        if _is_section_heading(s):
+            flush()
+            active_section = s.lstrip("#").strip(" :.-") or default_section
+            continue
+        if buf_start is None:
+            buf_start = line_no
+        buf_end = line_no
+        buf.append(s)
+    flush()
+    return segments
+
+
 def parse_freeform_document(
     raw_text: str,
     file_name: str = "uploaded_doc.txt",
@@ -359,7 +495,7 @@ def parse_freeform_document(
         "ShareTelemetryLogs": (r"\bsharetelemetrylogs\b", r"\btelemetry\b", r"\bshare\s+logs?\b"),
         "SubcontractProcessing": (r"\bsubcontractprocessing\b", r"\bsubcontract(?:ing)?\b", r"\bsupply chains?\b"),
         "UseExternalLLM": (r"\buseexternalllm\b", r"\bexternal llm\b", r"\bgenerative ai\b", r"\bllm\b"),
-        "DeployUnencrypted": (r"\bdeployunencrypted\b", r"\bunencrypted\b", r"\bencrypt(?:ion|ed)?\b", r"\bconfidentiality\b"),
+        "DeployUnencrypted": (r"\bdeployunencrypted\b", r"\bunencrypted\b", r"\bencrypt(?:ion|ed)?\b"),
         "BypassMFA": (r"\bbypassmfa\b", r"\bbypass mfa\b", r"\bmfa\b", r"\bmulti-factor\b"),
         "RespondToIncidents": (r"\bincident planning\b", r"\bincident response\b", r"\brecovery activities\b"),
         "ManageCyberRisk": (r"\bcybersecurity risks?\b", r"\brisk management\b", r"\bassessment\b"),
@@ -378,14 +514,25 @@ def parse_freeform_document(
     has_md_clauses = bool(re.search(r"^#{2,3}\s+", raw_text, re.M))
     code_entries = _extract_structured_code_blocks(cleaned_text) if not has_md_clauses else []
 
-    candidate_items: list[tuple[str | None, str | None, str, int]] = []
+    # Tuples: (preset_id, preset_title, section_name, body, idx, line_start, line_end)
+    candidate_items: list[tuple[str | None, str | None, str, str, int, int, int]] = []
     if has_md_clauses:
         blocks = [b.strip() for b in re.split(r"(?=^#{2,3}\s+)", raw_text, flags=re.M) if len(b.strip()) > 15]
         blocks = [b for b in blocks if not (b.startswith("# ") and "\n##" not in b and len(b.splitlines()) <= 2)]
+        cur_line = 1
         for idx, b in enumerate(blocks[:25], start=1):
-            candidate_items.append((None, None, b, idx))
+            lc = max(1, len(b.splitlines()))
+            candidate_items.append((None, None, f"Page {page_num}" if page_num else "Imported Text", b, idx, cur_line, cur_line + lc - 1))
+            cur_line += lc + 1
     elif len(code_entries) >= 3:
-        # Rank structured framework rules so actor/action-bearing rules surface first (cap 18 for fast, clean graphs).
+        line_map: dict[str, tuple[int, int]] = {}
+        raw_lines = cleaned_text.splitlines()
+        for code, _ in code_entries:
+            for ln_no, ln_txt in enumerate(raw_lines, start=1):
+                if ln_txt.strip().startswith(code) or re.match(rf"^[o•\-*\s]*{re.escape(code)}\b", ln_txt.strip()):
+                    line_map[code] = (ln_no, ln_no)
+                    break
+
         scored: list[tuple[int, int, str, str]] = []
         for idx, (code, body) in enumerate(code_entries, start=1):
             low = body.lower()
@@ -397,30 +544,33 @@ def parse_freeform_document(
         scored.sort(key=lambda t: (-t[0], t[1]))
         chosen = sorted(scored[:18], key=lambda t: t[1])
         for _, idx, code, body in chosen:
-            candidate_items.append((code, code, body, idx))
+            ls, le = line_map.get(code, (idx, idx))
+            candidate_items.append((code, code, f"Page {page_num}" if page_num else "Framework Control", body, idx, ls, le))
     else:
-        raw_blocks = [b.strip() for b in re.split(r"\n\s*\n+", cleaned_text) if b.strip()]
-        if not raw_blocks:
-            raw_blocks = [ln.strip() for ln in cleaned_text.splitlines() if ln.strip()]
-        filtered_blocks: list[str] = []
-        for blk in raw_blocks:
+        default_sec = f"Page {page_num}" if page_num else "Imported Text"
+        segmented = _segment_sections_and_paragraphs(cleaned_text, default_section=default_sec)
+        filtered_segs: list[tuple[str, str, int, int]] = []
+        for sec, blk, ls, le in segmented:
             flat = " ".join(blk.split())
             if _NOISE_LINE_RE.match(flat) or _TOC_DOTS_RE.search(flat):
                 continue
             has_directive = bool(_STRUCTURED_DIRECTIVE_RE.search(flat) or _EXPLICIT_DENY_RE.search(flat) or _EXPLICIT_ALLOW_RE.search(flat))
-            if len(flat) < 40 and not has_directive:
+            if len(flat) < 35 and not has_directive:
                 continue
             if not _MODAL_VERB_RE.search(flat) and not has_directive:
                 continue
-            filtered_blocks.append(blk)
-        # Fallback if all blocks were tiny test lines (keep original non-noise short directive)
-        if not filtered_blocks and raw_blocks:
-            filtered_blocks = [b for b in raw_blocks if not _NOISE_LINE_RE.match(b.strip())][:5]
-        for idx, b in enumerate(filtered_blocks[:18], start=1):
-            candidate_items.append((None, None, b, idx))
+            filtered_segs.append((sec, flat, ls, le))
+        # Fallback if a valid short directive was tested directly
+        if not filtered_segs and segmented:
+            for sec, blk, ls, le in segmented[:5]:
+                flat = " ".join(blk.split())
+                if not _NOISE_LINE_RE.match(flat) and (_MODAL_VERB_RE.search(flat) or _STRUCTURED_DIRECTIVE_RE.search(flat) or len(flat) >= 20):
+                    filtered_segs.append((sec, flat, ls, le))
+        for idx, (sec, blk, ls, le) in enumerate(filtered_segs[:18], start=1):
+            candidate_items.append((None, None, sec, blk, idx, ls, le))
 
     clauses: list[ClauseSpec] = []
-    for preset_id, preset_title, block, idx in candidate_items:
+    for preset_id, preset_title, sec_name, block, idx, line_start, line_end in candidate_items:
         lines = [ln.strip() for ln in block.splitlines() if ln.strip()]
         first_line = lines[0] if lines else f"Clause {idx}"
         body_text = " ".join(lines[1:] if (not preset_id and first_line.startswith("#") and len(lines) > 1) else lines)
@@ -437,7 +587,11 @@ def parse_freeform_document(
                 heading = (heading_match.group(2) or heading_match.group(4) or heading_match.group(6) or cid).strip()
             else:
                 cid = f"{stem[:6]}-{idx}"
-                heading = first_line[:64].strip("# ").strip() or f"Clause {idx}"
+                heading = (
+                    sec_name
+                    if sec_name not in ("Imported Text", "Framework Control") and not sec_name.startswith("Page ")
+                    else (first_line[:64].strip("# ").strip() or f"Clause {idx}")
+                )
 
         if _EXPLICIT_DENY_RE.search(low):
             effect = "DENY"
@@ -460,9 +614,22 @@ def parse_freeform_document(
             if m_dir.group(2) not in actions:
                 actions.append(m_dir.group(2))
 
-        # Keep informational framework rules on :Document without attaching fake (Employee, PerformAction) clashes.
-        if actors and not actions:
-            actions = ["ManageCyberRisk"] if any(w in body_low for w in ("risk", "govern", "security", "policy")) else []
+        inferred_actor, inferred_action = _infer_modal_actor_action(body_text)
+        # If an explicit grammatical party sits before the modal verb (e.g. "Receiving Party shall not..."),
+        # match known actor roles on that subject first instead of matching object phrases like "third party".
+        if inferred_actor:
+            subj_low = re.sub(r"([a-z])([A-Z])", r"\1 \2", inferred_actor).lower()
+            subj_actors = [k for k, pats in actor_kw.items() if any(re.search(p, subj_low) for p in pats)]
+            if subj_actors:
+                actors = list(dict.fromkeys(subj_actors + actors))
+            elif inferred_actor.endswith(("Party", "Controller", "Processor", "Recipient", "Discloser")):
+                actors = [inferred_actor]
+        if not actors and inferred_actor:
+            actors = [inferred_actor]
+        if not actions and inferred_action:
+            actions = [inferred_action]
+        elif actors and not actions:
+            actions = ["ComplyWithRule"] if any(w in body_low for w in ("govern", "security", "policy", "confidential", "return")) else []
         elif actions and not actors:
             actors = ["Organization"]
 
@@ -503,10 +670,10 @@ def parse_freeform_document(
                 id=cid,
                 title=heading,
                 text=" ".join(body_text.split()),
-                section=f"Page {page_num}" if page_num else "Imported Text",
+                section=sec_name,
                 file_name=file_name,
-                start_line=idx,
-                end_line=idx,
+                start_line=line_start,
+                end_line=line_end,
                 effect=effect,
                 priority=115 if overrides else (60 if effect == "DENY" else 40),
                 actors=actors,
@@ -589,10 +756,55 @@ def parse_uploaded_bytes(raw_bytes: bytes, file_name: str) -> DocumentSpec:
     """Parse an uploaded `.pdf`, `.json`, `.md`, `.txt`, or image file into a DocumentSpec."""
     suffix = Path(file_name).suffix.lower()
     if suffix in (".png", ".jpg", ".jpeg", ".webp"):
-        extracted = _extract_image_text_with_byo_key(raw_bytes, file_name)
-        return parse_freeform_document(extracted, file_name=file_name, page_num=1)
+        structured = call_vision_structured(raw_bytes, file_name)
+        v_clauses = structured.get("clauses") or []
+        if v_clauses:
+            stem = re.sub(r"[^A-Za-z0-9]+", "-", Path(file_name).stem).strip("-").upper() or "DOC"
+            doc_id = f"DOC-{stem[:16]}"
+            parsed_clauses: list[ClauseSpec] = []
+            for idx, item in enumerate(v_clauses, start=1):
+                quote = str(item.get("verbatim_quote") or "").strip()
+                actors = [str(a) for a in (item.get("actors") or []) if a]
+                actions = [str(a) for a in (item.get("actions") or []) if a]
+                if not actors or not actions:
+                    inf_a, inf_act = _infer_modal_actor_action(quote)
+                    if not actors and inf_a:
+                        actors = [inf_a]
+                    if not actions and inf_act:
+                        actions = [inf_act]
+                ov_specs = [OverrideSpec(target_id=str(t), reason=f"Extracted from {file_name}") for t in (item.get("overrides") or []) if t]
+                eff = str(item.get("effect") or "REQUIRE").upper()
+                parsed_clauses.append(
+                    ClauseSpec(
+                        id=str(item.get("id") or f"{stem[:6]}-{idx}"),
+                        title=str(item.get("title") or f"Clause {idx}"),
+                        text=quote,
+                        section=str(item.get("section") or "Page 1"),
+                        file_name=file_name,
+                        start_line=max(1, int(item.get("line_start") or 1)),
+                        end_line=max(1, int(item.get("line_end") or 1)),
+                        effect=eff if eff in ("ALLOW", "DENY", "REQUIRE") else "REQUIRE",
+                        priority=115 if ov_specs else (60 if eff == "DENY" else 40),
+                        actors=actors,
+                        actions=actions,
+                        requires=[str(r) for r in (item.get("requires") or []) if r],
+                        unless=[str(u) for u in (item.get("unless") or []) if u],
+                        overrides=ov_specs,
+                    )
+                )
+            if parsed_clauses:
+                return DocumentSpec(
+                    id=doc_id,
+                    title=Path(file_name).stem.replace("_", " ").replace("-", " "),
+                    domain="Uploaded Document",
+                    version="1.0",
+                    effective_date="2026-12-09",
+                    file_name=file_name,
+                    clauses=parsed_clauses,
+                )
+        return parse_freeform_document(str(structured.get("text") or ""), file_name=file_name, page_num=1)
     if suffix == ".pdf":
-        pages = _extract_pdf_pages(raw_bytes)
+        pages = _extract_pdf_pages(raw_bytes, file_name=file_name)
         if not pages:
             raise ValueError("Could not extract readable text from this PDF.")
         combined = "\n\n".join(text for _, text in pages)

@@ -12,9 +12,34 @@ import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
 
 _OCR_CACHE: dict[str, str] = {}
+_OCR_STRUCTURED_CACHE: dict[str, dict[str, Any]] = {}
+_RAPIDOCR_ENGINE: Any = None
+_RAPIDOCR_INIT_ATTEMPTED = False
+
+
+class ExtractedClauseModel(BaseModel):
+    id: str = ""
+    title: str = ""
+    effect: str = "REQUIRE"
+    actors: list[str] = Field(default_factory=list)
+    actions: list[str] = Field(default_factory=list)
+    requires: list[str] = Field(default_factory=list)
+    unless: list[str] = Field(default_factory=list)
+    overrides: list[str] = Field(default_factory=list)
+    verbatim_quote: str = ""
+    section: str = ""
+    line_start: int = 1
+    line_end: int = 1
+
+
+class VisionExtractionPayload(BaseModel):
+    verbatim_text: str = ""
+    clauses: list[ExtractedClauseModel] = Field(default_factory=list)
 
 DEFAULT_COVEXCODE_ENDPOINT = "https://llm.covexcode.com/v1"
 DEFAULT_COVEXCODE_MODEL = "deepseek-v4-flash"
@@ -155,6 +180,98 @@ def call_chat_completion(
     return call_anthropic(prompt, key, mdl, timeout=timeout)
 
 
+def _get_rapidocr_engine() -> Any:
+    """Lazily initialize cross-platform RapidOCR ONNX engine (Win/Mac/Linux)."""
+    global _RAPIDOCR_ENGINE, _RAPIDOCR_INIT_ATTEMPTED
+    if not _RAPIDOCR_INIT_ATTEMPTED:
+        _RAPIDOCR_INIT_ATTEMPTED = True
+        try:
+            from rapidocr_onnxruntime import RapidOCR
+
+            _RAPIDOCR_ENGINE = RapidOCR()
+        except Exception:
+            _RAPIDOCR_ENGINE = None
+    return _RAPIDOCR_ENGINE
+
+
+def _reconstruct_ocr_paragraphs(detections: list[Any]) -> str:
+    """Sort RapidOCR bounding boxes into reading-order lines separated cleanly into paragraphs."""
+    boxes: list[tuple[float, float, float, float, str]] = []
+    for item in detections or []:
+        if not item or len(item) < 2:
+            continue
+        quad, txt = item[0], str(item[1] or "").strip()
+        conf = float(item[2]) if len(item) > 2 and item[2] is not None else 1.0
+        if not txt or conf < 0.35 or not quad or len(quad) < 4:
+            continue
+        xs = [float(pt[0]) for pt in quad]
+        ys = [float(pt[1]) for pt in quad]
+        y_top, y_bot = min(ys), max(ys)
+        boxes.append(((y_top + y_bot) / 2.0, min(xs), y_top, max(6.0, y_bot - y_top), txt))
+
+    if not boxes:
+        return ""
+
+    heights = sorted(b[3] for b in boxes)
+    median_h = heights[len(heights) // 2]
+    row_tol = max(7.0, median_h * 0.55)
+    boxes.sort(key=lambda b: (b[0], b[1]))
+
+    lines: list[tuple[float, float, float, str]] = []
+    cur_group: list[tuple[float, float, float, float, str]] = []
+    cur_y = boxes[0][0]
+    for box in boxes:
+        if abs(box[0] - cur_y) <= row_tol:
+            cur_group.append(box)
+            cur_y = sum(x[0] for x in cur_group) / len(cur_group)
+        else:
+            cur_group.sort(key=lambda b: b[1])
+            lines.append((
+                min(x[2] for x in cur_group),
+                max(x[2] + x[3] for x in cur_group),
+                sum(x[3] for x in cur_group) / len(cur_group),
+                " ".join(x[4] for x in cur_group),
+            ))
+            cur_group = [box]
+            cur_y = box[0]
+    if cur_group:
+        cur_group.sort(key=lambda b: b[1])
+        lines.append((
+            min(x[2] for x in cur_group),
+            max(x[2] + x[3] for x in cur_group),
+            sum(x[3] for x in cur_group) / len(cur_group),
+            " ".join(x[4] for x in cur_group),
+        ))
+
+    chunks: list[str] = []
+    for idx, (y0, y1, lh, line_txt) in enumerate(lines):
+        if idx > 0:
+            prev_y1 = lines[idx - 1][1]
+            gap = y0 - prev_y1
+            chunks.append("\n\n" if gap > max(10.0, lh * 0.65) else "\n")
+        chunks.append(line_txt)
+    return "".join(chunks).strip()
+
+
+def _extract_text_rapidocr(raw_bytes: bytes) -> str:
+    """Cross-platform offline OCR via RapidOCR ONNX (~150ms, Win/Mac/Linux)."""
+    engine = _get_rapidocr_engine()
+    if engine is None:
+        return ""
+    try:
+        import numpy as np
+        from PIL import Image
+
+        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        if img.width < 900:
+            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
+            img = img.resize((img.width * 2, img.height * 2), resample=resampling)
+        result, _ = engine(np.array(img))
+        return _reconstruct_ocr_paragraphs(result or [])
+    except Exception:
+        return ""
+
+
 def _extract_text_windows_ocr(raw_bytes: bytes) -> str:
     """Offline OCR fallback on Windows using built-in Windows.Media.Ocr via PowerShell."""
     if os.name != "nt":
@@ -166,10 +283,9 @@ def _extract_text_windows_ocr(raw_bytes: bytes) -> str:
         with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as tf:
             tmp_path = Path(tf.name)
         img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        # Upscale small screenshots for cleaner OCR recognition
         if img.width < 900:
-            scale = 2
-            img = img.resize((img.width * scale, img.height * scale))
+            resampling = getattr(getattr(Image, "Resampling", Image), "LANCZOS", 1)
+            img = img.resize((img.width * 2, img.height * 2), resample=resampling)
         img.save(tmp_path, format="PNG")
 
         ps_script = (
@@ -204,11 +320,61 @@ def _extract_text_windows_ocr(raw_bytes: bytes) -> str:
             tmp_path.unlink(missing_ok=True)
 
 
-def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float = 4.5) -> str:
-    """Transcribe policy/contract image via Covexcode/OpenAI/Gemini with offline Windows OCR fallback."""
+_VISION_STRUCTURED_PROMPT = (
+    "You are extracting legal/policy clauses from a document image.\n"
+    "Return ONLY valid JSON matching this schema:\n"
+    '{"verbatim_text": "full clean text preserving headings and paragraphs", '
+    '"clauses": [{"id": "CLAUSE-1", "title": "short rule title", '
+    '"effect": "ALLOW|DENY|REQUIRE", "actors": ["PascalCaseActor"], '
+    '"actions": ["PascalCaseAction"], "requires": ["ConditionTag"], '
+    '"unless": ["ExceptionTag"], "overrides": ["TargetClauseId"], '
+    '"verbatim_quote": "exact quote of the clause", "section": "nearest heading", '
+    '"line_start": 1, "line_end": 1}]}\n'
+    "Rules: Do NOT turn standalone titles or section headers like NON-DISCLOSURE into clauses. "
+    "Merge wrapped lines belonging to one obligation into a single clause with accurate line_start..line_end."
+)
+
+
+def _parse_vision_payload(raw_text: str) -> tuple[str, list[dict[str, Any]]]:
+    """Parse structured Vision JSON response into (verbatim_text, validated_clauses)."""
+    try:
+        parsed_dict = extract_json_block(raw_text)
+        payload = VisionExtractionPayload.model_validate(parsed_dict)
+        clauses: list[dict[str, Any]] = []
+        for idx, cl in enumerate(payload.clauses, start=1):
+            eff = cl.effect.strip().upper()
+            if eff not in ("ALLOW", "DENY", "REQUIRE"):
+                eff = "REQUIRE"
+            quote = cl.verbatim_quote.strip()
+            if not quote:
+                continue
+            clauses.append({
+                "id": cl.id.strip() or f"VIS-{idx}",
+                "title": cl.title.strip() or f"Clause {idx}",
+                "effect": eff,
+                "actors": [a.strip() for a in cl.actors if a.strip()],
+                "actions": [a.strip() for a in cl.actions if a.strip()],
+                "requires": [r.strip() for r in cl.requires if r.strip()],
+                "unless": [u.strip() for u in cl.unless if u.strip()],
+                "overrides": [o.strip() for o in cl.overrides if o.strip()],
+                "verbatim_quote": quote,
+                "section": cl.section.strip() or "Extracted Clause",
+                "line_start": max(1, int(cl.line_start)),
+                "line_end": max(1, int(cl.line_end)),
+            })
+        text = payload.verbatim_text.strip() or "\n\n".join(c["verbatim_quote"] for c in clauses)
+        return text, clauses
+    except Exception:
+        return raw_text.strip(), []
+
+
+def call_vision_structured(raw_bytes: bytes, file_name: str, timeout: float = 4.5) -> dict[str, Any]:
+    """Extract verbatim text and schema-constrained clauses with RapidOCR & Windows OCR fallbacks."""
     digest = hashlib.sha256(raw_bytes).hexdigest()
-    if digest in _OCR_CACHE:
-        return _OCR_CACHE[digest]
+    if digest in _OCR_STRUCTURED_CACHE:
+        return _OCR_STRUCTURED_CACHE[digest]
+    if digest in _OCR_CACHE and _OCR_CACHE[digest]:
+        return {"text": _OCR_CACHE[digest], "clauses": [], "ocr_engine": "cache"}
 
     suffix = Path(file_name).suffix.lower().lstrip(".")
     mime = "image/jpeg" if suffix in ("jpg", "jpeg") else f"image/{suffix or 'png'}"
@@ -223,11 +389,12 @@ def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float =
                 headers={"Authorization": f"Bearer {key}"},
                 payload={
                     "model": mdl,
+                    "response_format": {"type": "json_object"},
                     "messages": [
                         {
                             "role": "user",
                             "content": [
-                                {"type": "text", "text": "Transcribe all policy/contract clauses verbatim as plain text."},
+                                {"type": "text", "text": _VISION_STRUCTURED_PROMPT},
                                 {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
                             ],
                         }
@@ -235,10 +402,13 @@ def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float =
                 },
                 timeout=timeout,
             )
-            txt = str(body["choices"][0]["message"]["content"] or "").strip()
-            if txt:
+            raw_reply = str(body["choices"][0]["message"]["content"] or "").strip()
+            txt, clauses = _parse_vision_payload(raw_reply)
+            if txt or clauses:
+                res = {"text": txt, "clauses": clauses, "ocr_engine": f"vision:{chosen}"}
                 _OCR_CACHE[digest] = txt
-                return txt
+                _OCR_STRUCTURED_CACHE[digest] = res
+                return res
         except Exception:
             pass
 
@@ -254,27 +424,45 @@ def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float =
                     "contents": [
                         {
                             "parts": [
-                                {"text": "Transcribe all policy/contract clauses verbatim as plain text."},
+                                {"text": _VISION_STRUCTURED_PROMPT},
                                 {"inline_data": {"mime_type": mime, "data": b64}},
                             ]
                         }
-                    ]
+                    ],
+                    "generationConfig": {"temperature": 0.1, "responseMimeType": "application/json"},
                 },
                 timeout=timeout,
             )
-            txt = str(body["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
-            if txt:
+            raw_reply = str(body["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
+            txt, clauses = _parse_vision_payload(raw_reply)
+            if txt or clauses:
+                res = {"text": txt, "clauses": clauses, "ocr_engine": "vision:gemini"}
                 _OCR_CACHE[digest] = txt
-                return txt
+                _OCR_STRUCTURED_CACHE[digest] = res
+                return res
         except Exception:
             pass
 
+    rapid_txt = _extract_text_rapidocr(raw_bytes)
+    if rapid_txt:
+        res = {"text": rapid_txt, "clauses": [], "ocr_engine": "rapidocr"}
+        _OCR_CACHE[digest] = rapid_txt
+        _OCR_STRUCTURED_CACHE[digest] = res
+        return res
+
     local_txt = _extract_text_windows_ocr(raw_bytes)
     if local_txt:
+        res = {"text": local_txt, "clauses": [], "ocr_engine": "windows_ocr"}
         _OCR_CACHE[digest] = local_txt
-        return local_txt
+        _OCR_STRUCTURED_CACHE[digest] = res
+        return res
 
     raise ValueError(
         "Could not extract readable text from this image. "
         "Upload a clearer screenshot/photo, or use PDF, MD, TXT, or JSON."
     )
+
+
+def call_vision_transcription(raw_bytes: bytes, file_name: str, timeout: float = 4.5) -> str:
+    """Transcribe policy/contract image using Vision LLM or cross-platform offline OCR."""
+    return str(call_vision_structured(raw_bytes, file_name, timeout=timeout)["text"])
