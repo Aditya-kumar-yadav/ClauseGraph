@@ -906,21 +906,24 @@ function renderNodesAndWires() {
 
     const floatTagHtml = n.floatTag ? `<span class="nc-float-tag">${esc(n.floatTag)}</span>` : "";
     const badgeHtml = n.badge ? `<span class="nc-badge ${n.badgeClass || ""}">${esc(n.badge)}</span>` : "";
+    const dotsKind = n.clause || n.verdictCard || n.clusterCard ? "workspace" : (n.kind === "condition" || n.kind === "control" || n.id === "in-trigger") ? "solver" : "";
     const dotsTitle = n.clause
-      ? "Inspect rule evidence"
+      ? "Workspace: Inspect rule evidence"
       : n.kind === "condition"
-      ? `Run What-If Diff with/without ${n.headerTitle}`
+      ? `Solver: Run What-If Diff with/without ${n.headerTitle}`
       : n.kind === "control"
-      ? `Check blast radius for ${n.headerTitle}`
+      ? `Solver: Check blast radius for ${n.headerTitle}`
       : n.verdictCard
-      ? "Open Judge Proof"
+      ? "Workspace: Open Judge Proof"
       : n.clusterCard
-      ? "Inspect all matched clauses"
+      ? "Workspace: Inspect all matched clauses"
       : n.id === "in-trigger"
-      ? "Ask Solver about this request"
+      ? "Solver: Ask about this request"
       : "";
+    const solverGlyph = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`;
+    const wsGlyph = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.4"/><rect x="14" y="3" width="7" height="7" rx="1.4"/><rect x="3" y="14" width="7" height="7" rx="1.4"/><rect x="14" y="14" width="7" height="7" rx="1.4"/></svg>`;
     const dotsHtml = dotsTitle
-      ? `<button class="nc-dots" type="button" title="${esc(dotsTitle)}">•••</button>`
+      ? `<button class="nc-dots ${dotsKind === "solver" ? "is-solver-act" : "is-ws-act"}" type="button" title="${esc(dotsTitle)}">${dotsKind === "solver" ? solverGlyph : wsGlyph}</button>`
       : "";
 
     let html = `${floatTagHtml}<div class="nc-head">

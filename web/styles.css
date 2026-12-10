@@ -1874,14 +1874,18 @@ body:not(.chat-open) .solver-orb-lg {
   background: transparent;
   border: none;
   color: #7c808d;
-  font-size: 10px;
-  letter-spacing: 1px;
-  padding: 2px 4px;
+  padding: 3px;
   border-radius: 5px;
   cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
+  transition: color 0.14s ease, background-color 0.14s ease;
 }
-.nc-dots:hover { color: #ffffff; background: #1c1f29; }
+.nc-dots svg { width: 12.5px; height: 12.5px; }
+.nc-dots.is-solver-act:hover { color: #56c78c; background: rgba(61, 158, 111, 0.14); }
+.nc-dots.is-ws-act:hover { color: #ffffff; background: rgba(255, 255, 255, 0.1); }
 .nc-dots-static {
   color: #555966;
   font-size: 10px;
