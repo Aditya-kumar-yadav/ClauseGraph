@@ -941,8 +941,7 @@ def export_viz_html(
           selectedNode = node;
           refreshHighlights(node);
           updateProvenance(node);
-          Graph.centerAt(node.x, node.y, 600);
-          Graph.zoom(2.35, 600);
+          Graph.zoomToFit(550, 95, (n) => n.id === node.id || neighbors.has(n.id));
         }})
         .onBackgroundClick(() => {{
           selectedNode = null;
@@ -989,8 +988,7 @@ def export_viz_html(
         selectedNode = match;
         refreshHighlights(match);
         updateProvenance(match);
-        Graph.centerAt(match.x, match.y, 550);
-        Graph.zoom(2.1, 550);
+        Graph.zoomToFit(550, 95, (n) => n.id === match.id || neighbors.has(n.id));
       }}
     }});
 
