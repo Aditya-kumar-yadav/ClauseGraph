@@ -103,6 +103,8 @@ class AgentRequest(BaseModel):
     active_actor: str | None = None
     active_action: str | None = None
     active_conditions: list[str] | None = None
+    selected_clause_id: str | None = None
+    history: list[dict[str, str]] = Field(default_factory=list)
 
 
 class ImportPolicyRequest(BaseModel):
@@ -173,6 +175,8 @@ def api_agent_ask(req: AgentRequest, request: Request) -> dict[str, Any]:
             active_actor=req.active_actor,
             active_action=req.active_action,
             active_conditions=req.active_conditions,
+            selected_clause_id=req.selected_clause_id,
+            history=req.history,
             db_path=_active_db_path(sid),
         )
     except ValueError as exc:

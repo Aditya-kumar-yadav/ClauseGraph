@@ -478,3 +478,128 @@ def test_api_duplicate_batch_filenames_disambiguated() -> None:
         assert not any(c["id"].startswith("IMAGES-") for c in body["uploaded_doc"]["clauses"])
     finally:
         client.post("/api/reset-store", headers=headers)
+
+
+def test_api_agent_compare_scenarios_actor_and_condition_diff(monkeypatch) -> None:
+    for var in ("COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    # 1. Actor vs Actor comparison (zero-key deterministic)
+    r1 = client.post(
+        "/api/agent-ask",
+        json={"question": "Compare Contractor vs FullTimeEmployee for exporting EU PII"},
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["intent"] == "compare_scenarios"
+    delta1 = d1["evidence"]["delta"]
+    assert delta1["left"]["actor"] != delta1["right"]["actor"]
+    assert len(d1["telemetry"]) == 3
+    assert "[1/3]" in d1["telemetry"][0] and "[2/3]" in d1["telemetry"][1]
+    assert any(a["type"] == "switch_side" for a in d1["canvas_actions"])
+
+    # 2. Condition What-If Diff inheriting active canvas actor/action
+    r2 = client.post(
+        "/api/agent-ask",
+        json={
+            "question": "What changes if I add WrittenCISOApproval?",
+            "active_actor": "Contractor",
+            "active_action": "ExportCustomerPII",
+            "active_conditions": ["RegionIsEU", "ManagerApproval"],
+        },
+    )
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2["intent"] == "compare_scenarios"
+    delta2 = d2["evidence"]["delta"]
+    assert delta2["left"]["actor"] == "Contractor"
+    assert delta2["right"]["actor"] == "Contractor"
+    assert "WrittenCISOApproval" in delta2["right"]["conditions"]
+
+
+def test_api_agent_minimal_fix_and_cycle_actions(monkeypatch) -> None:
+    for var in ("COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    r_den = client.post(
+        "/api/agent-ask",
+        json={"question": "Can a contractor export EU customer PII with manager approval?"},
+    )
+    assert r_den.status_code == 200
+    d_den = r_den.json()
+    fix_actions = [a for a in d_den["canvas_actions"] if a["type"] == "simulate_fix"]
+    assert fix_actions, "Expected Simulate Minimal Fix canvas action for DENIED scenario"
+    min_conds = fix_actions[0]["conditions"]
+    assert set(min_conds) == {"AnonymizedDataOnly", "DPAExecuted", "WrittenCISOApproval"}
+
+    # Confirm applying that minimal fix subset flips /api/evaluate to ALLOWED
+    r_fixed = client.post(
+        "/api/evaluate",
+        json={
+            "actor": fix_actions[0]["actor"],
+            "action": fix_actions[0]["action"],
+            "conditions": sorted(set(d_den["inferred_scenario"]["conditions"]) | set(min_conds)),
+        },
+    )
+    assert r_fixed.status_code == 200
+    assert r_fixed.json()["verdict"] == "ALLOWED"
+
+    r_cyc = client.post(
+        "/api/agent-ask",
+        json={"question": "Are there any conflicting SLA rules or loops?"},
+    )
+    assert r_cyc.status_code == 200
+    d_cyc = r_cyc.json()
+    cyc_actions = [a for a in d_cyc["canvas_actions"] if a["type"] == "highlight_cycle"]
+    assert cyc_actions and len(cyc_actions[0]["clause_ids"]) >= 2
+
+
+def test_api_agent_selected_clause_and_history_followup(monkeypatch) -> None:
+    for var in ("COVEXCODE_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+
+    r = client.post(
+        "/api/agent-ask",
+        json={
+            "question": "Why does this override apply?",
+            "selected_clause_id": "PRIV-9.3",
+            "history": [
+                {"role": "user", "text": "Can a contractor export EU customer PII?"},
+                {"role": "assistant", "text": "DENIED due to PRIV-9.3."},
+                {"role": "user", "text": "Tell me more"},
+            ],
+        },
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["intent"] == "trace_override"
+    assert body["evidence"]["clause_id"] == "PRIV-9.3"
+    assert len(body["telemetry"]) == 3
+
+
+def test_safe_read_only_cypher_guards_and_explain_retry() -> None:
+    from clausegraph.agent import _safe_read_only_cypher, _validate_and_clamp_cypher
+    from clausegraph.db import DEFAULT_DB_PATH
+
+    assert _validate_and_clamp_cypher("MATCH (n) DELETE n RETURN n") is None
+    assert _validate_and_clamp_cypher("MATCH (n) SET n.x = 1 RETURN n") is None
+    assert _validate_and_clamp_cypher("CALL db.indexes() RETURN *") is None
+    assert _validate_and_clamp_cypher("MATCH (a:Actor), (b:Clause) RETURN a.name") is None
+    assert _validate_and_clamp_cypher("MATCH (a:Actor) RETURN a.name; MATCH (b) RETURN b") is None
+
+    clamped = _validate_and_clamp_cypher("```cypher\nMATCH (a:Actor) RETURN a.name LIMIT 500\n```")
+    assert clamped is not None and "LIMIT 10" in clamped
+
+    calls: list[str] = []
+
+    def _mock_caller(prompt_text: str, sys_prompt: str) -> str:
+        calls.append(prompt_text)
+        if len(calls) == 1:
+            return "MATCH (c:Clause RETURN c.id LIMIT 5"
+        return "MATCH (c:Clause) RETURN c.id AS id ORDER BY c.id LIMIT 3"
+
+    res = _safe_read_only_cypher("List 3 clauses", DEFAULT_DB_PATH, _mock_caller)
+    assert res is not None
+    assert len(calls) == 2
+    assert len(res["rows"]) == 3
+

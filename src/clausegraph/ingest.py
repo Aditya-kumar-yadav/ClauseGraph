@@ -27,7 +27,7 @@ _LLM_FALLBACK_CACHE: dict[str, list[dict[str, object]]] = {}
 DEFAULT_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "sample_packs"
 CUSTOM_PACKS_DIR = Path(__file__).resolve().parents[2] / "data" / "custom_packs"
 EMBEDDING_MODEL_NAME = "BAAI/bge-small-en-v1.5"
-MAX_PDF_PAGES = 25
+MAX_PDF_PAGES = 50
 
 _DOC_HEADER_RE = re.compile(r"^#\s+(.+?)\s*$")
 _META_LINE_RE = re.compile(r"^-\s+\*\*(.+?):\*\*\s+(.+?)\s*$")
