@@ -657,7 +657,6 @@ def export_viz_html(
 <body>
   <div class="bar">
     <div class="pill-group">
-      <a class="btn" href="/">← Back</a>
       <span class="title">ClauseGraph Lineage</span>
       <span class="meta" id="stats"></span>
     </div>
