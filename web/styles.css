@@ -1809,7 +1809,39 @@ body:not(.chat-open) .solver-orb-lg {
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.24), 0 10px 24px rgba(0, 0, 0, 0.65);
 }
 .node-card.compact-card { width: 222px; }
-.node-card.verdict-card { width: 274px; }
+.node-card.verdict-card { width: 274px; overflow: visible; }
+.verdict-end-emblem {
+  position: absolute;
+  right: -40px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+.verdict-end-emblem.is-allow {
+  border-radius: 50%;
+  background: #22c55e;
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.42);
+}
+.verdict-end-emblem.is-allow svg { width: 15px; height: 15px; }
+.verdict-end-emblem.is-deny {
+  color: #ef4444;
+  filter: drop-shadow(0 0 10px rgba(239, 68, 68, 0.42));
+}
+.verdict-end-emblem.is-deny svg { width: 26px; height: 26px; }
+.verdict-end-emblem.is-conflict {
+  color: #f59e0b;
+  filter: drop-shadow(0 0 10px rgba(245, 158, 11, 0.42));
+}
+.verdict-end-emblem.is-conflict svg { width: 26px; height: 26px; }
+.wire-signal-dot {
+  pointer-events: none;
+  opacity: 0.92;
+}
 .node-card.cluster-card {
   width: 244px;
   background: #0a0b0e;

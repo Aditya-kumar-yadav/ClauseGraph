@@ -928,7 +928,19 @@ function renderNodesAndWires() {
       ? `<button class="nc-dots ${dotsKind === "solver" ? "is-solver-act" : "is-ws-act"}" type="button" title="${esc(dotsTitle)}">${dotsKind === "solver" ? solverGlyph : wsGlyph}</button>`
       : "";
 
-    let html = `${floatTagHtml}<div class="nc-head">
+    let verdictEmblemHtml = "";
+    if (n.verdictCard) {
+      const vBadge = String(n.badge || "").toUpperCase();
+      if (vBadge === "ALLOWED") {
+        verdictEmblemHtml = `<span class="verdict-end-emblem is-allow" title="Permitted — Final Relate Output"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg></span>`;
+      } else if (vBadge === "DENIED") {
+        verdictEmblemHtml = `<span class="verdict-end-emblem is-deny" title="Denied — Final Relate Output"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5 1.8 20.5a1.2 1.2 0 0 0 1.04 1.8h18.32a1.2 1.2 0 0 0 1.04-1.8L12 2.5zm0 6.5c.55 0 1 .45 1 1v4.5a1 1 0 1 1-2 0V10c0-.55.45-1 1-1zm0 10a1.15 1.15 0 1 1 0-2.3 1.15 1.15 0 0 1 0 2.3z"/></svg></span>`;
+      } else {
+        verdictEmblemHtml = `<span class="verdict-end-emblem is-conflict" title="Conflict — Final Relate Output"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5 1.8 20.5a1.2 1.2 0 0 0 1.04 1.8h18.32a1.2 1.2 0 0 0 1.04-1.8L12 2.5zm0 6.5c.55 0 1 .45 1 1v4.5a1 1 0 1 1-2 0V10c0-.55.45-1 1-1zm0 10a1.15 1.15 0 1 1 0-2.3 1.15 1.15 0 0 1 0 2.3z"/></svg></span>`;
+      }
+    }
+
+    let html = `${floatTagHtml}${verdictEmblemHtml}<div class="nc-head">
       <span class="nc-head-left">${n.headerIcon || ""}<span class="nc-title">${esc(n.headerTitle)}</span></span>
       <span class="nc-head-right">${badgeHtml}${dotsHtml}</span>
     </div><div class="nc-tray">`;
@@ -1129,6 +1141,20 @@ function drawWires() {
     };
     bindTip(path);
     frag.appendChild(path);
+
+    if (w.isPrimary !== false) {
+      const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      dot.setAttribute("r", w.kind === "override" || w.kind === "conflict" ? "3.2" : "2.7");
+      dot.setAttribute("fill", w.color || "#cbd5e1");
+      dot.setAttribute("class", "wire-signal-dot");
+      const anim = document.createElementNS("http://www.w3.org/2000/svg", "animateMotion");
+      anim.setAttribute("dur", w.kind === "override" ? "1.9s" : "2.4s");
+      anim.setAttribute("begin", `${(idx % 5) * 0.28}s`);
+      anim.setAttribute("repeatCount", "indefinite");
+      anim.setAttribute("path", d);
+      dot.appendChild(anim);
+      frag.appendChild(dot);
+    }
   });
 
   svg.innerHTML = "";
