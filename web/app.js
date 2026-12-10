@@ -73,6 +73,8 @@ let graphWires = [];
 let hoveredNodeId = null;
 let selectedNodeId = null;
 let chatHistory = [];
+let manualNodePos = new Map();
+let lastScenarioLayoutKey = "";
 
 const NODE_ICONS = {
   trigger: `<svg class="nc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>`,
@@ -1055,6 +1057,9 @@ function renderNodesAndWires() {
           card.style.top = `${n.y}px`;
           drawWires();
         }
+        if (n.x !== origX || n.y !== origY) {
+          manualNodePos.set(n.id, { x: n.x, y: n.y });
+        }
         window.removeEventListener("mousemove", onMove);
         window.removeEventListener("mouseup", onUp);
       };
@@ -1172,6 +1177,8 @@ function fitGraph(animate = false) {
 function clearCanvas() {
   graphNodes = [];
   graphWires = [];
+  manualNodePos.clear();
+  lastScenarioLayoutKey = "";
   const lanes = document.getElementById("lanes-layer");
   if (lanes) lanes.innerHTML = "";
   document.getElementById("nodes-layer").innerHTML = "";
@@ -1563,10 +1570,25 @@ function updateSidePanels(res, cmp = null) {
   document.getElementById("cypher-box").textContent = res.cypher || "";
   document.getElementById("cypher-ms").textContent = `${res.latency_ms} ms`;
 
+  const scenKey = `${res.actor || ""}::${res.action || ""}`;
+  const sameScenario = scenKey === lastScenarioLayoutKey && graphNodes.length > 0;
+  if (!sameScenario) {
+    manualNodePos.clear();
+    lastScenarioLayoutKey = scenKey;
+  }
   const built = buildScenarioFlowGraph(res, cmp);
+  if (sameScenario && manualNodePos.size > 0) {
+    built.nodes.forEach((node) => {
+      const saved = manualNodePos.get(node.id);
+      if (saved) {
+        node.x = saved.x;
+        node.y = saved.y;
+      }
+    });
+  }
   graphNodes = built.nodes;
   graphWires = built.wires;
-  fitGraph();
+  if (!sameScenario) fitGraph();
   renderNodesAndWires();
   requestAnimationFrame(drawWires);
 }
