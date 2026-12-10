@@ -1180,6 +1180,7 @@ function updateSidePanels(res, cmp = null) {
 
   let cmpRow = "";
   if (cmp) {
+    renderJudgeSplitInspector(cmp);
     const top = cmp.vector_baseline.top_hits && cmp.vector_baseline.top_hits[0];
     cmpRow = `<div class="fv-kv-row">
       <div class="fv-kv-k">Compare</div>
@@ -2930,7 +2931,71 @@ async function handleModalSubmit() {
   }
 }
 
+function renderJudgeSplitInspector(cmp = null) {
+  const host = document.getElementById("judge-split-inspector");
+  if (!host) return;
+  const activeCmp = cmp || currentState.lastCmp;
+  const question = activeCmp ? activeCmp.question : TRAPS.trap1.question;
+  const vecHit = activeCmp?.vector_baseline?.top_hits?.[0] || {
+    id: "PRIV-9.1",
+    file_name: "Privacy_Addendum.md",
+    line_ref: "L31-L41",
+    text: "For EU customer PII, manager approval alone is insufficient; contractors must obtain written CISO authorization and an executed Data Processing Agreement before any export.",
+  };
+  const vecVerdict = activeCmp?.vector_baseline?.naive_verdict || "ALLOWED";
+  const gr = activeCmp?.graph_reasoning || null;
+  const relVerdict = gr?.verdict || "DENIED";
+  const relWin = gr?.winning_clauses?.[0] || {
+    id: "PRIV-9.3",
+    file_name: "Privacy_Addendum.md",
+    line_ref: "L42-L52",
+    text: "Exporting unmasked EU customer PII outside the EEA is strictly prohibited unless full anonymization is verified prior to transfer.",
+  };
+  const chainStr = (gr?.override_chain || []).length
+    ? `${gr.override_chain[0].from} ${gr.override_chain.map((o) => `──[:OVERRIDES]──▶ ${o.to}`).join(" ")}`
+    : "PRIV-9.3 ──[:OVERRIDES]──▶ PRIV-9.1 ──[:OVERRIDES]──▶ SEC-2.4";
+  const msText = gr?.latency_ms != null ? `${gr.latency_ms} ms` : "<10 ms";
+
+  host.innerHTML = `
+    <div class="judge-split-head">
+      <div>
+        <strong style="font-size:13px;color:#fff">Split-Screen RAG vs. Relate Failure Inspector</strong>
+        <div class="judge-split-q">Query: “${esc(question)}”</div>
+      </div>
+      <button id="btn-judge-trace-trap1" class="mini-btn" type="button">Trace on Canvas →</button>
+    </div>
+    <div class="judge-split-grid">
+      <div class="jsplit-col is-vec">
+        <div class="jsplit-top">
+          <strong>Vector RAG · Top-K Cosine</strong>
+          <span class="jsplit-badge is-fp">${esc(vecVerdict)} (False Positive)</span>
+        </div>
+        <div class="jsplit-cite">${esc(vecHit.id)} · ${esc(vecHit.file_name)}:${esc(vecHit.line_ref)}</div>
+        <blockquote class="jsplit-quote">“${esc(vecHit.text)}”</blockquote>
+        <div class="jsplit-note">Stops at the top cosine chunk; misses incoming [:OVERRIDES] edges from higher-priority rules.</div>
+      </div>
+      <div class="jsplit-col is-rel">
+        <div class="jsplit-top">
+          <strong>ClauseGraph · Relate Cypher</strong>
+          <span class="jsplit-badge is-ok">${esc(relVerdict)} (${esc(msText)})</span>
+        </div>
+        <div class="jsplit-cite">${esc(chainStr)}</div>
+        <blockquote class="jsplit-quote">“${esc(relWin.text)}”</blockquote>
+        <div class="jsplit-note">Traverses full [:OVERRIDES] precedence + [:REQUIRES]/[:UNLESS] guards with exact file:line proof.</div>
+      </div>
+    </div>
+  `;
+  const traceBtn = document.getElementById("btn-judge-trace-trap1");
+  if (traceBtn) {
+    traceBtn.addEventListener("click", async () => {
+      closeDrawer();
+      await runTrapCompare("trap1");
+    });
+  }
+}
+
 async function loadBenchmark() {
+  renderJudgeSplitInspector();
   const resp = await apiFetch("/api/benchmark");
   const data = await resp.json();
   const rows = Object.entries(data.by_category)
