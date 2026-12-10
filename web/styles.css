@@ -3783,14 +3783,50 @@ body.modal-open .wire-path { animation: none !important; }
 .hidden { display: none !important; }
 
 /* FULL-SCREEN OBSIDIAN DOT-GRID SEGMENTED PROGRESS STAGE */
+@keyframes starTwinkleA {
+  0%, 100% { opacity: 0.22; }
+  50% { opacity: 0.85; }
+}
+@keyframes starTwinkleB {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 0.16; }
+}
 .modal.is-loading-screen {
+  position: fixed;
+  overflow: hidden;
   background-color: #050506;
-  background-image: radial-gradient(#1f1f24 1px, transparent 1px);
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1px, transparent 1px);
   background-size: 22px 22px;
   backdrop-filter: none;
   padding: 20px;
 }
+.modal.is-loading-screen::before,
+.modal.is-loading-screen::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+.modal.is-loading-screen::before {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.34) 1px, transparent 1.2px),
+    radial-gradient(rgba(255, 255, 255, 0.2) 1px, transparent 1.2px);
+  background-size: 66px 66px, 110px 110px;
+  background-position: 0 0, 22px 44px;
+  animation: starTwinkleA 3.8s ease-in-out infinite;
+}
+.modal.is-loading-screen::after {
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.28) 1.1px, transparent 1.3px),
+    radial-gradient(rgba(255, 255, 255, 0.16) 1px, transparent 1.2px);
+  background-size: 88px 88px, 132px 132px;
+  background-position: 44px 22px, 11px 66px;
+  animation: starTwinkleB 5.4s ease-in-out infinite;
+}
 .modal.is-loading-screen .up-shell {
+  position: relative;
+  z-index: 1;
   width: min(472px, 94vw);
 }
 .modal.is-loading-screen .up-close { display: none !important; }

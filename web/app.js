@@ -906,9 +906,16 @@ function renderNodesAndWires() {
 
     const floatTagHtml = n.floatTag ? `<span class="nc-float-tag">${esc(n.floatTag)}</span>` : "";
     const badgeHtml = n.badge ? `<span class="nc-badge ${n.badgeClass || ""}">${esc(n.badge)}</span>` : "";
-    const dotsHtml = n.clause
-      ? `<button class="nc-dots" type="button" title="Inspect rule evidence">•••</button>`
-      : `<span class="nc-dots-static" aria-hidden="true">•••</span>`;
+    const dotsTitle = n.clause
+      ? "Inspect rule evidence"
+      : n.kind === "condition"
+      ? `Run What-If Diff with/without ${n.headerTitle}`
+      : n.verdictCard
+      ? "Open Judge Proof"
+      : "";
+    const dotsHtml = dotsTitle
+      ? `<button class="nc-dots" type="button" title="${esc(dotsTitle)}">•••</button>`
+      : "";
 
     let html = `${floatTagHtml}<div class="nc-head">
       <span class="nc-head-left">${n.headerIcon || ""}<span class="nc-title">${esc(n.headerTitle)}</span></span>
@@ -934,11 +941,22 @@ function renderNodesAndWires() {
     card.innerHTML = html;
 
     const dotsBtn = card.querySelector(".nc-dots");
-    if (dotsBtn && n.clause) {
+    if (dotsBtn) {
       dotsBtn.addEventListener("mousedown", (e) => e.stopPropagation());
       dotsBtn.addEventListener("click", (e) => {
         e.stopPropagation();
-        inspectClauseInDrawer(n.clause);
+        if (n.clause) {
+          inspectClauseInDrawer(n.clause);
+        } else if (n.kind === "condition") {
+          const condName = n.headerTitle;
+          const q = currentState.conditions.has(condName)
+            ? `What changes if I remove ${condName}?`
+            : `What changes if I add ${condName}?`;
+          toggleChatPanel(true);
+          runAskQuestion(q);
+        } else if (n.verdictCard) {
+          openDrawer("judge");
+        }
       });
     }
 
